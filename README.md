@@ -1,28 +1,48 @@
-# Jump-Bruteforcer
-A fun tool for automatically TASing Needle screens. It searches for the fastest input sequence to get from a user-chosen starting point to a user-chosen goal point
-and outputs the complete set of inputs, as well as visualizations of the player's trajectory and the parts of the map that were explored. It can also export a macro that can be used with 
-[this fork of gm8emulator with macro support](https://github.com/TheBiob/OpenGMK) to create a TAS.
+# Jump-Bruteforcer-AIsnapshot
+
+An AI-improved fork of [namelessiw/Jump-Bruteforcer](https://github.com/namelessiw/Jump-Bruteforcer).
+
+A tool for automatically TASing Needle screens. It searches for a fast input sequence from a chosen start to a chosen goal, shows the explored states and the trajectory, and can copy a macro for use with [this fork of gm8emulator with macro support](https://github.com/TheBiob/OpenGMK).
+
+<!-- New demo video goes here -->
+
+## What's new
+
+- English / 简体中文, remembered across restarts
+- Two tabs: start parameters and search results; start and cancel stay available on both
+- Search runs in the background and can be cancelled; elapsed time and nodes visited update live
+- Heatmap with optional auto-update during search
+- Configurable physics: walk speed, first jump, second jump, gravity, max fall speed, max jump segments (negative = infinite)
+- Initial gravity direction (normal / inverted), with inverted display and click offsets matched to the engine
+- Optional periodic boundaries: wrap left-right, wrap up-down
+- Collision options: water check with or without a 1px gravity offset; spike+goal priority; platform-snap into spike
+- Hitbox editor: replace PNG hitboxes, integer nearest-neighbor zoom (1/2/4/8/12), restore one or all defaults; CatharsisWater is editable too
+- Invalid numbers are ignored and the current valid value is written back
+- Rounded path corners; old path is cleared when a new search starts
+
 ## Usage
 
-https://github.com/namelessiw/Jump-Bruteforcer/assets/33900090/5dec5ee6-e012-4caa-915c-b99553e772f1
+Click **Import Map** and choose a `.jmap`, `.cmap`, or gm82 `instances.txt`. Left click sets the start, right click sets the goal (or type the coordinates). Adjust parameters, then **Start Search**. When it finishes, switch to **Search Results** for the inputs, frame count, and path. **Copy Macro** copies the macro text (macro terms stay in English).
 
-This is an example of using the bruteforcer on [Decession](https://delicious-fruit.com/ratings/game_details.php?id=19802). The map is not an exact reproduction of the normal game visuals. 
-Instead, it is a transformation of the original visuals, the way it would look to a player shrunk from the normal size of 11X21 pixels down to 1 pixel.
-Click 'Import Map' and select a jmap, cmap, or gm82 instances.txt file to start. You can left click to set the start and right click to set the goal.
-Or you can type the coordinates into the textboxes.
-Then you can click 'Start search' and get up and grab a cup of coffee. Hopefully it will be done when you get back.
-You can right click the inputs list to copy it to the clipboard.
-
-The bruteforcer supports solids, playerkillers, water (1, 2, & 3), platforms, vines, and gravity flippers. 
-Notable unsupported objects include anything dynamic (jump refreshers, apple animations, etc.).
+The bruteforcer supports solids, playerkillers, water (1, 2, and 3), platforms, vines, and gravity flippers. Dynamic objects (jump refreshers, apple animations, etc.) are still unsupported.
 
 ## Limitations
-- Memory and time intensive for large-screens
-- The strats will make liberal and sometimes gratuitous use of window-trick, cactusing, and one-frame stutters, and no attempt is made to make them human-friendly
-- It is precise up to a 0.2 range of v-aligns, but cannot guarantee finding strats for jumps more precise than that
-- The targeted fangame engine is Yuuutu. 
-- The mapsize is fixed at 800X608. 
-- no A/D support
+
+- Memory and time intensive on large screens
+- Strats freely use window-trick, cactusing, and one-frame stutters; they are not made human-friendly
+- Precise up to about a 0.2 range of v-aligns; tighter jumps are not guaranteed
+- Targeted engine is Yuuutu (has been partly solved by adding options)
+- Map size is fixed at 800×608
+- No A/D support
+- Wrap is optional; with wrap off, leaving the map is still fatal
+
+## How it works
+
+An A* search over the state transition graph, from the start node to the goal, using distance to the goal as the heuristic. Vertical movement is weighted less than horizontal movement, because jumping and falling are faster than walking. With wrap enabled, distance, collision, and path drawing use the periodic bounds.
+
+## Language
+
+The UI is English or 简体中文. Macro text and the terms `f`, `p`, `L`, `R`, Jump, Release, and Neutral stay in English.
 
 ## How it works
 An A* search is performed over the state transition graph, starting from the start node and ending at the goal node, using the distance from the goal as a heuristic.
