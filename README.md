@@ -1,5 +1,8 @@
 # Jump-Bruteforcer-AIsnapshot
 
+> [!WARNING]
+> This is an AI-generated snapshot version and may be unstable. If you find any bugs please create an issue.
+
 An AI-improved fork of [namelessiw/Jump-Bruteforcer](https://github.com/namelessiw/Jump-Bruteforcer).
 
 A tool for automatically TASing Needle screens. It searches for a fast input sequence from a chosen start to a chosen goal, shows the explored states and the trajectory, and can copy a macro for use with [this fork of gm8emulator with macro support](https://github.com/TheBiob/OpenGMK).
