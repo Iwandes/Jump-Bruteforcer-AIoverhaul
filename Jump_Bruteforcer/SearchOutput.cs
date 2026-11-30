@@ -12,10 +12,11 @@ namespace Jump_Bruteforcer
         /// For a given PlayerNode, writes to a file the states of all nodes on the path through the game space ending at the current node
         /// </summary>
         /// <returns>a tuple containing the list of inputs and a PointCollection representing the path</returns>
+        public static List<PointCollection> LastSegments { get; private set; } = new();
+
         public static (List<Input> Inputs, PointCollection Points) GetPath(PlayerNode root, int endNode, PathLinkStore pathLinks, CollisionMap collisionMap)
         {
             List<Input> inputs = new List<Input>();
-            List<Point> points = new List<Point>();
             List<PlayerNode> path = new List<PlayerNode>();
             int currentNodeIndex = endNode;
             Input currentInput;
@@ -28,22 +29,51 @@ namespace Jump_Bruteforcer
                 inputs.Add(currentInput);
                 currentNodeIndex = link.ParentIndex;
             }
+
             inputs.Reverse();
             PlayerNode curr = root;
-            points.Add(new Point(curr.State.X, curr.State.RoundedY));
+            var segments = new List<PointCollection> { new PointCollection() };
+            segments[0].Add(DisplayPoint(curr.State));
             path.Add(curr);
+            Point prev = DisplayPoint(curr.State);
             foreach (Input input in inputs)
             {
                 curr = curr.NewState(input, collisionMap);
-                points.Add(new Point(curr.State.X, curr.State.RoundedY));
+                if (curr == null) break;
+                Point next = DisplayPoint(curr.State);
+                if (Math.Abs(next.X - prev.X) > Map.WIDTH / 2 || Math.Abs(next.Y - prev.Y) > Map.HEIGHT / 2)
+                    segments.Add(new PointCollection());
+                segments[^1].Add(next);
+                prev = next;
                 path.Add(curr);
             }
+            foreach (var seg in segments) seg.Freeze();
+            LastSegments = segments;
+            var points = new PointCollection();
+            foreach (var seg in segments)
+                foreach (var p in seg)
+                    points.Add(p);
             string states = string.Join<PlayerNode>("\n", path.ToArray());
             string outputPath = Environment.GetEnvironmentVariable("JUMP_STATE_OUTPUT_DIRECTORY")
                 ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jump Bruteforcer macros");
             Directory.CreateDirectory(outputPath);
             File.WriteAllText(Path.Join(outputPath, $"states.txt"), states);
-            return (inputs, new PointCollection(points));
+            points.Freeze();
+            return (inputs, points);
+        }
+
+        /// <summary>
+        /// Under inverted gravity the engine vertically mirrors the player hitbox origin,
+        /// so the visual equivalent point is 3 pixels lower than the logical Y.
+        /// </summary>
+        private static Point DisplayPoint(State state)
+        {
+            // Match the start marker: use the actual Y, and shift inverted-gravity
+            // equivalent points down by 3 so the line sits on the collision point.
+            double y = MapWrap.WrapY(state.Y);
+            if ((state.Flags & Bools.InvertedGravity) == Bools.InvertedGravity)
+                y = MapWrap.WrapY(y + 3);
+            return new Point(state.X, y);
         }
 
         public static string GetInputString(List<Input> inputs)

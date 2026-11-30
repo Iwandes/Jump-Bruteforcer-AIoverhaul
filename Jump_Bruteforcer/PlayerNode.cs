@@ -25,6 +25,8 @@ namespace Jump_Bruteforcer
         public double Y { get; init; }
         public double VSpeed { get; init; }
         public Bools Flags { get; init; }
+        /// <summary>Remaining air jumps. 255 means infinite.</summary>
+        public byte JumpsLeft { get; init; }
         public int RoundedY { get { return (int)Math.Round(Y); } }
 
 
@@ -45,8 +47,15 @@ namespace Jump_Bruteforcer
         public static readonly ImmutableArray<Input> inputs = ImmutableArray.Create(Input.Neutral, Input.Left, Input.Right);
         public static readonly ImmutableArray<Input> inputsJump = ImmutableArray.Create(Input.Jump, Input.Left | Input.Jump, Input.Right | Input.Jump, Input.Jump | Input.Release, Input.Left | Input.Jump | Input.Release, Input.Right | Input.Jump | Input.Release);
         public static readonly ImmutableArray<Input> inputsRelease = ImmutableArray.Create(Input.Release, Input.Left | Input.Release, Input.Right | Input.Release);
-        public PlayerNode(int x, double y, double vSpeed, Bools flags = Bools.CanDJump | Bools.FacingRight, Input? action = null, int nodeIndex = 0) =>
-            (State, NodeIndex, PathCost) = (new State() { X = x, Y = y, VSpeed = vSpeed, Flags = flags }, nodeIndex, uint.MaxValue);
+        public PlayerNode(int x, double y, double vSpeed, Bools flags = Bools.CanDJump | Bools.FacingRight, Input? action = null, int nodeIndex = 0, byte? jumpsLeft = null) =>
+            (State, NodeIndex, PathCost) = (new State()
+            {
+                X = x,
+                Y = y,
+                VSpeed = vSpeed,
+                Flags = flags,
+                JumpsLeft = jumpsLeft ?? PhysicsParams.AirJumpsAfterGround()
+            }, nodeIndex, uint.MaxValue);
 
         public PlayerNode(State state)
         {
@@ -54,7 +63,8 @@ namespace Jump_Bruteforcer
             PathCost = uint.MaxValue;
         }
 
-        public bool IsGoal((int x, int y) goal) => Math.Abs(State.X - goal.x) <= 1 & State.RoundedY == goal.y;
+        public bool IsGoal((int x, int y) goal) =>
+            MapWrap.DistX(State.X, goal.x) <= 1 & MapWrap.DistY(State.RoundedY, goal.y) == 0;
 
 
 
@@ -157,7 +167,8 @@ namespace Jump_Bruteforcer
             }
 
             return State.X == other.State.X & ApproximatelyEquals(State.Y, other.State.Y) &
-            ApproximatelyEquals(State.VSpeed, other.State.VSpeed) & State.Flags == other.State.Flags;
+            ApproximatelyEquals(State.VSpeed, other.State.VSpeed) & State.Flags == other.State.Flags &
+            State.JumpsLeft == other.State.JumpsLeft;
         }
 
         private static double Quantize(double a)
@@ -176,13 +187,11 @@ namespace Jump_Bruteforcer
             int quantizedY = (int)Quantize(state.Y);
             int quantizedVSpeed = (int)Quantize(state.VSpeed);
 
-            // Search states are in bounds: X needs 10 bits and Y*10 needs
-            // 13 bits. VSpeed keeps its full signed 32-bit representation.
-            Debug.Assert((uint)state.X <= 0x3ff);
-            Debug.Assert((uint)quantizedY <= 0x1fff);
+            // VSpeed uses 24 bits; JumpsLeft uses the following 8.
             return ((ulong)(uint)state.X & 0x3ffUL)
                 | (((ulong)(uint)quantizedY & 0x1fffUL) << 10)
-                | ((ulong)(uint)quantizedVSpeed << 23)
+                | (((ulong)(uint)quantizedVSpeed & 0xffffffUL) << 23)
+                | (((ulong)state.JumpsLeft & 0xffUL) << 47)
                 | ((ulong)(byte)state.Flags << 55);
         }
         

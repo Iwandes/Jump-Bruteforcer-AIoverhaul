@@ -5,42 +5,25 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:Jump_Bruteforcer" d:DataContext="{d:DesignInstance Type=local:Search}"
         mc:Ignorable="d"
-        Title="Window1" Height="700" Width="1200">
+        Title="Jump Bruteforcer" Height="700" Width="1200">
     <Window.Resources>
         <local:CoordinatePointConverter x:Key="PointConverter"/>
     </Window.Resources>
     <Canvas x:Name="CanvasWindow">
-        <Button Content="Import Map"  Click="ButtonSelectJMap_Click" Canvas.Left="10" Canvas.Top="10"/>
-        <Button Content="Toggle Heatmap"  Click="ButtonToggleHeatmap_Click" Canvas.Left="977" Canvas.Top="61"/>
-        <Label x:Name="LabelFileName" Canvas.Left="101" Canvas.Top="13" HorizontalAlignment="Left" VerticalAlignment="Top" />
-        <StackPanel Orientation="Horizontal" Canvas.Left="400" Canvas.Top="5">
-            <Label Content="Start x" />
-            <TextBox Height="20" TextWrapping="Wrap" Text="{Binding StartX}" Width="79"/>
-            <Label Content="Start y"/>
-            <TextBox Height="20" TextWrapping="Wrap" Text="{Binding StartY}" Width="79"/>
-            <Label Content="Goal x" />
-            <TextBox Height="20" TextWrapping="Wrap" Text="{Binding GoalX}" Width="79"/>
-            <Label Content="Goal y"/>
-            <TextBox Height="20" TextWrapping="Wrap" Text="{Binding GoalY}" Width="78"/>
-            <Label Content="Start VSpeed"/>
-            <TextBox Height="20" TextWrapping="Wrap" Text="{Binding StartingVSpeed}" Width="78"/>
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Canvas.Top="30" Canvas.Left="870">
-            <Label Content="Nodes Visited"/>
-            <Label Content="{Binding NodesVisited}"/>
-            <Label Content="Time Taken"/>
-            <Label Content="{Binding TimeTaken}"/>
-        </StackPanel>
+        <Button x:Name="BtnImportMap" Content="Import Map" Click="ButtonSelectJMap_Click"
+                Canvas.Left="860" Canvas.Top="6" Width="140" Height="28"/>
+        <Label x:Name="LabelFileName" Canvas.Left="10" Canvas.Top="8" HorizontalAlignment="Left" VerticalAlignment="Top" />
+
         <Image x:Name="ImageJMap"  Width="801" Height="609" Canvas.Left="50" Canvas.Top="38" MouseLeftButtonDown="ImageJMap_MouseLeftButtonDown" MouseRightButtonDown="ImageJMap_MouseRightButtonDown"/>
         <Image x:Name="ImageHeatMap"  Width="801" Height="609" Canvas.Left="50" Canvas.Top="38" MouseLeftButtonDown="ImageJMap_MouseLeftButtonDown" MouseRightButtonDown="ImageJMap_MouseRightButtonDown"/>
-        <Polyline x:Name="SolutionPath" Stroke="Green" StrokeThickness="2" Canvas.Left="50" Canvas.Top="38" Points="{Binding PlayerPath}"/>
+        <Canvas x:Name="PathCanvas" Canvas.Left="50" Canvas.Top="38" Width="801" Height="609" IsHitTestVisible="False"/>
         <Path Stroke="DarkGoldenrod" Fill="DarkGoldenrod" Canvas.Left="50" Canvas.Top="38">
             <Path.Data>
                 <EllipseGeometry RadiusX="5" RadiusY="5" >
                     <EllipseGeometry.Center>
                         <MultiBinding Converter="{StaticResource PointConverter}">
                             <Binding Path="StartX"/>
-                            <Binding Path="StartY"/>
+                            <Binding Path="DisplayStartY"/>
                         </MultiBinding>
                     </EllipseGeometry.Center>
                 </EllipseGeometry>
@@ -58,10 +41,155 @@
                 </EllipseGeometry>
             </Path.Data>
         </Path>
-        <Button Content="Start Search" Click="ButtonStartSearch_Click" Height="28" Canvas.Left="276" Canvas.Top="5" Width="89" HorizontalAlignment="Left" VerticalAlignment="Top"/>
 
-        <ScrollViewer Canvas.Left="872"  Canvas.Top="104" Height="544"  Width="256" Content="{Binding Strat}" HorizontalScrollBarVisibility="Auto" HorizontalAlignment="Left" VerticalAlignment="Center" VerticalScrollBarVisibility="Auto"/>
-        <Button x:Name="CopyMacroButton" Content="Copy Macro" Canvas.Left="1060" Canvas.Top="10" Click="CopyMacroButton_Click"/>
-        <Button Content="Bruteforce Project" Height="19" Canvas.Left="870" Canvas.Top="61" Width="100" Click="BruteforceProjectButton_Click"/>
+        <!-- Language switcher at top-right with margin -->
+        <ComboBox x:Name="ComboLanguage" Canvas.Left="1040" Canvas.Top="6" Width="140" Height="28"
+                  VerticalContentAlignment="Center" Padding="8,2,4,2"
+                  SelectionChanged="ComboLanguage_SelectionChanged">
+            <ComboBoxItem Content="English" Tag="en"/>
+            <ComboBoxItem Content="简体中文" Tag="zh"/>
+        </ComboBox>
+
+        <!-- Right panel: two tabs -->
+        <TabControl x:Name="MainTabControl" Canvas.Left="860" Canvas.Top="38" Width="320" Height="560">
+            <!-- Page 1: Start parameters -->
+            <TabItem x:Name="TabStartParams" Header="Start Parameters">
+                <StackPanel Margin="8">
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <Label x:Name="LblStartX" Content="Start X" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtStartX" Height="24" VerticalContentAlignment="Center" Padding="4,0" Text="{Binding StartX, UpdateSourceTrigger=LostFocus}" LostFocus="BoundParam_LostFocus"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <Label x:Name="LblStartY" Content="Start Y" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtStartY" Height="24" VerticalContentAlignment="Center" Padding="4,0" Text="{Binding StartY, UpdateSourceTrigger=LostFocus}" LostFocus="BoundParam_LostFocus"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <Label x:Name="LblGoalX" Content="Goal X" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtGoalX" Height="24" VerticalContentAlignment="Center" Padding="4,0" Text="{Binding GoalX, UpdateSourceTrigger=LostFocus}" LostFocus="BoundParam_LostFocus"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <Label x:Name="LblGoalY" Content="Goal Y" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtGoalY" Height="24" VerticalContentAlignment="Center" Padding="4,0" Text="{Binding GoalY, UpdateSourceTrigger=LostFocus}" LostFocus="BoundParam_LostFocus"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Top">
+                                <Label x:Name="LblStartVSpeed" Content="Start VSpeed" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtStartVSpeed" Height="24" VerticalContentAlignment="Center" Padding="4,0" Text="{Binding StartingVSpeed, UpdateSourceTrigger=LostFocus}" LostFocus="BoundParam_LostFocus"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <Label x:Name="LblWalkSpeed" Content="Walk Speed" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtWalkSpeed" Height="24" VerticalContentAlignment="Center" Padding="4,0" LostFocus="PhysicsParam_LostFocus"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <Label x:Name="LblFirstJump" Content="First Jump" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtFirstJump" Height="24" VerticalContentAlignment="Center" Padding="4,0" LostFocus="PhysicsParam_LostFocus"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <Label x:Name="LblSecondJump" Content="Second Jump" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtSecondJump" Height="24" VerticalContentAlignment="Center" Padding="4,0" LostFocus="PhysicsParam_LostFocus"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <Label x:Name="LblMaxFall" Content="Max Fall" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtMaxFall" Height="24" VerticalContentAlignment="Center" Padding="4,0" LostFocus="PhysicsParam_LostFocus"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <Label x:Name="LblGravity" Content="Gravity" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtGravity" Height="24" VerticalContentAlignment="Center" Padding="4,0" LostFocus="PhysicsParam_LostFocus"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" VerticalAlignment="Top">
+                                <Label x:Name="LblInitialGravity" Content="Initial Gravity" FontWeight="Bold" Padding="0"/>
+                                <StackPanel Orientation="Horizontal" Height="24">
+                                    <RadioButton x:Name="RbGravityNormal" Content="Normal" GroupName="InitGravity" IsChecked="True" Margin="0,0,8,0" VerticalAlignment="Center" Checked="RbGravity_Changed"/>
+                                    <RadioButton x:Name="RbGravityInverted" Content="Inverted" GroupName="InitGravity" VerticalAlignment="Center" Checked="RbGravity_Changed"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <Label x:Name="LblMaxJumps" Content="Max Jumps" FontWeight="Bold" Padding="0"/>
+                                <TextBox x:Name="TxtMaxJumps" Height="24" VerticalContentAlignment="Center" Padding="4,0" LostFocus="PhysicsParam_LostFocus"/>
+                            </StackPanel>
+                            <Button x:Name="BtnResetPhysics" Content="Reset Defaults" Grid.Column="2" Height="24" VerticalAlignment="Bottom" Click="BtnResetPhysics_Click"/>
+                        </Grid>
+                        <CheckBox x:Name="ChkWaterOffset" Content="Water check with gravity offset (1px)" IsChecked="False" Margin="0,6,0,0" Checked="ChkWaterOffset_Changed" Unchecked="ChkWaterOffset_Changed"/>
+                        <CheckBox x:Name="ChkGoalOverSpike" Content="Spike + goal counts as goal" IsChecked="False" Margin="0,6,0,0" Checked="ChkGoalOverSpike_Changed" Unchecked="ChkGoalOverSpike_Changed"/>
+                        <CheckBox x:Name="ChkSnapSpike" Content="Kill if platform snap hits spike" IsChecked="False" Margin="0,6,0,0" Checked="ChkSnapSpike_Changed" Unchecked="ChkSnapSpike_Changed"/>
+                        <CheckBox x:Name="ChkWrapH" Content="Wrap left-right" IsChecked="False" Margin="0,6,0,0" Checked="ChkWrap_Changed" Unchecked="ChkWrap_Changed"/>
+                        <CheckBox x:Name="ChkWrapV" Content="Wrap up-down" IsChecked="False" Margin="0,6,0,8" Checked="ChkWrap_Changed" Unchecked="ChkWrap_Changed"/>
+                        <Button x:Name="BtnEditHitboxes" Content="Edit Hitboxes" Height="28" Click="BtnEditHitboxes_Click"/>
+                    </StackPanel>
+            </TabItem>
+
+            <!-- Page 2: Search results -->
+            <TabItem x:Name="TabResults" Header="Search Results">
+                <DockPanel Margin="8">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <Label x:Name="LblNodesVisited" Content="Nodes Visited"/>
+                        <Label Content="{Binding NodesVisited}" FontWeight="Bold" Margin="4,0,16,0"/>
+                        <Label x:Name="LblTimeTaken" Content="Time Taken"/>
+                        <Label Content="{Binding TimeTaken}" FontWeight="Bold"/>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Button x:Name="CopyMacroButton" Content="Copy Macro" Height="24" Width="96" Margin="0,0,6,0" Click="CopyMacroButton_Click" IsEnabled="False"/>
+                            <Button x:Name="BtnToggleHeatmap" Content="Toggle Heatmap" Height="24" Width="110" Margin="0,0,6,0" Click="ButtonToggleHeatmap_Click" IsEnabled="False"/>
+                        </StackPanel>
+                        <CheckBox x:Name="ChkAutoUpdateHeatmap" Content="Auto-update heatmap" Margin="0,2,0,0" IsChecked="True" Checked="ChkAutoUpdateHeatmap_Changed" Unchecked="ChkAutoUpdateHeatmap_Changed" IsEnabled="False"/>
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                        <TextBlock Text="{Binding Strat}" TextWrapping="Wrap" FontFamily="Consolas" Margin="0,4"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+
+        <!-- Always visible on both tabs -->
+        <Button x:Name="BtnStartSearch" Content="Start Search" Click="ButtonStartSearch_Click"
+                Canvas.Left="868" Canvas.Top="606" Width="304" Height="32"/>
     </Canvas>
 </Window>

@@ -1,5 +1,7 @@
-﻿using System.Collections.Immutable;
+﻿using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
@@ -31,20 +33,22 @@ namespace Jump_Bruteforcer
         public (int, int) PlayerStart { get; init; }
         public bool hasWarp { get; init; } = false;
         public (int, int) Warp { get; init; }
-        
+
 
 
         public Map(List<Object> objects)
         {
-            List<Object> platforms = new();
+            List<Object> platforms = [];
             foreach (Object obj in objects) {
                 if (obj.ObjectType == ObjectType.PlayerStart) {
-                    PlayerStart = (obj.X + 17, obj.Y + 23);
+                    var cfg = HitboxConfig.Current;
+                    PlayerStart = (obj.X + cfg.PlayerStartOffsetX, obj.Y + cfg.PlayerStartOffsetY);
                     hasPlayerStart = true;
                 }
-                if(obj.ObjectType == ObjectType.Warp)
+                if (obj.ObjectType == ObjectType.Warp)
                 {
-                    Warp = (obj.X + 16, obj.Y + 16);
+                    var cfg = HitboxConfig.Current;
+                    Warp = (obj.X + cfg.WarpOffsetX, obj.Y + cfg.WarpOffsetY);
                     hasWarp = true;
                 }
                 if (obj.ObjectType == ObjectType.Platform)
@@ -53,50 +57,109 @@ namespace Jump_Bruteforcer
                 }
             }
             objects.Sort(Comparer<Object>.Create((o1, o2) => o1.CollisionType.CompareTo(o2.CollisionType)));
-            Objects = ImmutableArray.CreateRange(objects);
-            Bmp = GenerateCollisionImage();
+            Objects = [.. objects];
             (var cmap, var vineDistance) = GenerateCollisionMap();
             CollisionMap = new(cmap, platforms, vineDistance);
+            Bmp = GenerateCollisionImage();
         }
 
-        private ImageSource GenerateCollisionImage()
+        static readonly List<(CollisionType, Color)> CollisionTypeColors = new()
         {
-            DrawingGroup drawingGroup = new DrawingGroup();
-            
-            var mapBounds = new RectangleGeometry(new Rect(0, 0, WIDTH, HEIGHT));
-            drawingGroup.Children.Add(new GeometryDrawing(Brushes.Transparent, new Pen(), mapBounds));
+            {(CollisionType.Solid, Color.FromRgb(0, 0, 0))},
+            {(CollisionType.Killer, Color.FromRgb(255, 0, 0))},
+            {(CollisionType.Warp, Color.FromRgb(0, 255, 0))},
+            {(CollisionType.Platform, Color.FromRgb(81, 43, 0))},
+            {(CollisionType.Water1, Color.FromRgb(0, 0, 255))},
+            {(CollisionType.Water2, Color.FromRgb(0, 127, 255))},
+            {(CollisionType.Water3, Color.FromRgb(0, 255, 255))},
+            {(CollisionType.CatharsisWater, Color.FromRgb(195, 195, 195))},
+            {(CollisionType.GravityArrowUp, Color.FromRgb(255, 128, 128))},
+            {(CollisionType.GravityArrowDown, Color.FromRgb(138, 228, 255))},
+        };
+        private BitmapImage GenerateCollisionImage()
+        {
+            // using a bitmap for now just because idk how id do this otherwise
+            System.Drawing.Bitmap bitmap = new(WIDTH, HEIGHT);
 
-            var query = from o in Objects
-                        where o.CollisionType != CollisionType.None
-                        select o;
-            foreach (Object o in query)
+            for (int y = 0; y < HEIGHT; y++)
             {
-                BitmapSource img = toImage[o.ObjectType];
-                Rect rect = new Rect(o.X - 5, o.Y - 8, img.Width, img.Height);
-                drawingGroup.Children.Add(new ImageDrawing(img, rect));
-                
-            }
-            drawingGroup.ClipGeometry = mapBounds;
-            DrawingImage drawingImage = new DrawingImage(drawingGroup);
-            drawingImage.Freeze();
+                for (int x = 0; x < WIDTH; x++)
+                {
+                    CollisionType type = CollisionMap.Collision[x, y];
 
-            return drawingImage;
+                    int colors = 0;
+                    int r = 0, g = 0, b = 0;
+
+                    // add colors for each collision type present
+                    foreach ((CollisionType t, Color c) in CollisionTypeColors)
+                    {
+                        if (type.HasFlag(t))
+                        {
+                            colors++;
+                            r += c.R;
+                            g += c.G;
+                            b += c.B;
+                        }
+                    }
+
+                    // need to draw vines separately as they are handled separately
+                    if (CollisionMap.GetVineDistance(x, y, ObjectType.VineLeft, true) == VineDistance.INSIDE)
+                    {
+                        colors++;
+                        r += 0;
+                        g += 195;
+                        b += 0;
+                    }
+
+                    if (CollisionMap.GetVineDistance(x, y, ObjectType.VineRight, true) == VineDistance.INSIDE)
+                    {
+                        colors++;
+                        r += 0;
+                        g += 195;
+                        b += 0;
+                    }
+
+                    // average over all colors or use white if no collision on this pixel
+                    if (colors == 0)
+                    {
+                        r = g = b = 255;
+                    }
+                    else
+                    {
+                        r /= colors;
+                        g /= colors;
+                        b /= colors;
+                    }
+
+                    bitmap.SetPixel(x, y, System.Drawing.Color.FromArgb(255, r, g, b));
+                }
+            }
+
+            // need to convert to a BitmapImage instead and idk so
+            // taken from https://stackoverflow.com/questions/26260654/wpf-converting-bitmap-to-imagesource
+            MemoryStream ms = new();
+            bitmap.Save(ms, System.Drawing.Imaging.ImageFormat.Bmp);
+            BitmapImage image = new();
+            image.BeginInit();
+            ms.Seek(0, SeekOrigin.Begin);
+            image.StreamSource = ms;
+            image.EndInit();
+            return image;
         }
 
         private (CollisionType[,], VineDistance[,,]) GenerateCollisionMap()
         {
 
-            var query = (from o in Objects
+            var query = from o in Objects
                          where o.CollisionType != CollisionType.None
+                         where toHitbox.ContainsKey(o.ObjectType)
                          let hitbox = toHitbox[o.ObjectType]
-                         from spriteX in Enumerable.Range(0, hitbox.GetLength(0))
-                         from spriteY in Enumerable.Range(0, hitbox.GetLength(1))
-                         where hitbox[spriteX, spriteY]
-                         let x = o.X + spriteX - 5
-                         let y = o.Y + spriteY - 8
+                         from coords in hitbox
+                         let x = o.X + coords.x
+                         let y = o.Y + coords.y
                          where 0 <= x && x < WIDTH && 0 <= y && y < HEIGHT
                          group new { x, y, o } by (x, y) into pixel
-                         select pixel);
+                         select pixel;
             var collision = new CollisionType[WIDTH, HEIGHT];
             for (int i = 0; i < WIDTH; i++)
             {
@@ -168,7 +231,7 @@ namespace Jump_Bruteforcer
 
         public override string ToString()
         {
-            StringBuilder sb = new("");
+            StringBuilder sb = new();
 
             sb.Append($"\nObjects ({Objects.Length}):");
 
@@ -180,56 +243,104 @@ namespace Jump_Bruteforcer
             return sb.ToString();
         }
 
-        private static readonly Dictionary<ObjectType, BitmapSource> toImage;
-        private static readonly Dictionary<ObjectType, bool[,]> toHitbox;
+        private static Dictionary<ObjectType, HashSet<(int x, int y)>> toHitbox = new();
+
+        // intialize hitboxes, this happens exactly once when the first map gets loaded
         static Map()
         {
-            toImage = new Dictionary<ObjectType, BitmapSource>();
-            toHitbox = new Dictionary<ObjectType, bool[,]>();
-            foreach (string e in Enum.GetNames(typeof(ObjectType)))
-            {
-                ObjectType o = (ObjectType)Enum.Parse(typeof(ObjectType), e);
-                BitmapSource img = GetImage(e.ToLower());
-
-                toImage.Add(o, img);
-                toHitbox.Add(o, GetHitbox(img));
-            }
+            ReloadHitboxes();
         }
 
-        private static bool[,] GetHitbox(BitmapSource img)
+        public static void ReloadHitboxes()
         {
-            var hitbox = new bool[img.PixelWidth, img.PixelHeight];
+            // pixel offsets relative to the player origin, requires the player hitbox image to be present
+            string playerPath = @"hitboxes/player.png";
+            if (!File.Exists(playerPath))
+                return;
 
-            int[] argbValues = new int[img.PixelHeight * img.PixelWidth];
-            var stride = img.PixelWidth * img.Format.BitsPerPixel / 8;
-            img.CopyPixels(argbValues, stride, 0);
+            HashSet<(int x, int y)> PlayerHitboxDilationOffsets = GetPlayerHitbox(new System.Drawing.Bitmap(playerPath));
 
-            var query = from x in Enumerable.Range(0, img.PixelWidth)
-                        from y in Enumerable.Range(0, img.PixelHeight)
-                        where (argbValues[y * img.PixelWidth + x] & 0xff000000) != 0
-                        select (x, y);
-            foreach ((int x, int y) in query)
+            var newHitboxes = new Dictionary<ObjectType, HashSet<(int x, int y)>>();
+            foreach (string e in Enum.GetNames(typeof(ObjectType)))
             {
-                hitbox[x, y] = true;
+                string path = $@"hitboxes/{e.ToLower()}.png";
+
+                // skip nonexistant sprites since this includes types like Unknown, Player, Save, ...
+                if (!File.Exists(path))
+                {
+                    continue;
+                }
+
+                ObjectType o = (ObjectType)Enum.Parse(typeof(ObjectType), e);
+
+                // load sprite and generate the dilated hitbox
+                using System.Drawing.Bitmap img = new System.Drawing.Bitmap(path);
+                newHitboxes.Add(o, GetDilatedHitbox(PlayerHitboxDilationOffsets, img));
+            }
+            toHitbox = newHitboxes;
+        }
+
+        public static string[] GetHitboxFileNames()
+        {
+            string dir = "hitboxes";
+            if (!Directory.Exists(dir))
+                return Array.Empty<string>();
+            return Directory.GetFiles(dir, "*.png")
+                .Select(Path.GetFileNameWithoutExtension)
+                .Where(n => n != null)
+                .Select(n => n!)
+                .OrderBy(n => n)
+                .ToArray();
+        }
+
+        private static HashSet<(int x, int y)> GetPlayerHitbox(System.Drawing.Bitmap img)
+        {
+            HashSet<(int x, int y)> hitbox = [];
+
+            for (int y = 0; y < img.Height; y++)
+            {
+                for (int x = 0; x < img.Width; x++)
+                {
+                    // TODO: alpha tolerance per object?
+                    if (img.GetPixel(x, y).A == 0)
+                    {
+                        continue;
+                    }
+
+                    // TODO: dynamic object origins
+                    var cfg = HitboxConfig.Current;
+                    (int x, int y) dilationOffset = (cfg.PlayerOriginX - x, cfg.PlayerOriginY - y);
+                    hitbox.Add(dilationOffset);
+                }
             }
 
             return hitbox;
         }
 
-        private static BitmapSource GetImage(string fileName)
+        // Player origin is now loaded from HitboxConfig
+        // const int PLAYER_ORIGIN_X = 17, PLAYER_ORIGIN_Y = 23;
+        private static HashSet<(int x, int y)> GetDilatedHitbox(HashSet<(int x, int y)> playerHitbox, System.Drawing.Bitmap otherHitbox)
         {
-            try
+            HashSet<(int, int)> DilatedObjectHitbox = [];
+
+            for (int x = 0; x < otherHitbox.Width; x++)
             {
+                for (int y = 0; y < otherHitbox.Height; y++)
+                {
+                    // TODO: alpha tolerance per object?
+                    if (otherHitbox.GetPixel(x, y).A == 0)
+                    {
+                        continue;
+                    }
 
-                Uri path = new Uri(@$"pack://application:,,,/Jump Bruteforcer;component/images/{fileName}.png", UriKind.Absolute);
-                return new BitmapImage(path);
+                    foreach ((int xOffset, int yOffset) in playerHitbox)
+                    {
+                        DilatedObjectHitbox.Add((x + xOffset, y + yOffset));
+                    }
+                }
             }
-            catch (IOException e)
-            {
 
-                return BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 0, 0, 0, 0 }, 4);
-            }
-
+            return DilatedObjectHitbox;
         }
     }
 }

@@ -180,13 +180,15 @@ namespace Jump_Bruteforcer
         {
             if (objectType == ObjectType.Apple)
             {
-                X -= 10;
-                Y -= 12;
+                var cfg = HitboxConfig.Current;
+                X += cfg.AppleOffsetX;
+                Y += cfg.AppleOffsetY;
             }
             BoundingBox? bbox = null;
             if (objectType == ObjectType.Platform)
             {
-                bbox = new BoundingBox(X - 5, Y - 8, 41, 35);
+                var cfg = HitboxConfig.Current;
+                bbox = new BoundingBox(X + cfg.PlatformOffsetX, Y + cfg.PlatformOffsetY, cfg.PlatformWidth, cfg.PlatformHeight);
             }
             this.X = X;
             this.Y = Y;

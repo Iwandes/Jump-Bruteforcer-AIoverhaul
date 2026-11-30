@@ -1,15 +1,18 @@
 using Microsoft.Win32;
-using Microsoft.WindowsAPICodePack.Dialogs;
 using System.Collections.Immutable;
 using System.Drawing;
 using System.IO;
 using System.IO.Pipes;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
+using System.Windows.Shapes;
+using Jump_Bruteforcer.Properties;
 
 namespace Jump_Bruteforcer
 {
@@ -20,92 +23,158 @@ namespace Jump_Bruteforcer
     {
         private Search s;
         private uint heatMapIndex = 1;
+        private bool _updatingLanguage;
+        private string? _currentMapPath;
+        private CancellationTokenSource? _searchCts;
+        private bool _isSearching;
+        private bool _hasHeatmap;
+        private CancellationTokenSource? _heatmapCts;
 
         public MainWindow()
         {
             InitializeComponent();
 
+            // used to force initialize hitboxes, a bit hacky for now but it's fine
+            Map _ = new([]);
+
             s = new Search((200, 200), (300, 300), new CollisionMap(new Dictionary<(int, int), CollisionType>(), null));
             DataContext = s;
+
+            LoadLanguage();
+            LoadPhysicsToUI();
+            ChkWaterOffset.IsChecked = Player.UseWaterGravityOffset;
+            ChkAutoUpdateHeatmap.IsChecked = Settings.Default.AutoUpdateHeatmap;
+            ChkWrapH.IsChecked = Settings.Default.WrapHorizontal;
+            ChkWrapV.IsChecked = Settings.Default.WrapVertical;
+            MapWrap.Horizontal = Settings.Default.WrapHorizontal;
+            MapWrap.Vertical = Settings.Default.WrapVertical;
         }
-        private void BruteforceProjectButton_Click(object sender, RoutedEventArgs e)
+
+        private void LoadLanguage()
         {
-            CommonOpenFileDialog dialog = new CommonOpenFileDialog
+            string lang = Settings.Default.Language ?? "en";
+            if (lang != "en" && lang != "zh") lang = "en";
+
+            _updatingLanguage = true;
+            foreach (ComboBoxItem item in ComboLanguage.Items)
             {
-                IsFolderPicker = true,
-                Multiselect = true,
+                if ((string)item.Tag == lang)
+                {
+                    ComboLanguage.SelectedItem = item;
+                    break;
+                }
+            }
+            _updatingLanguage = false;
+
+            Localization.SetLanguage(lang);
+            ApplyLanguage();
+        }
+
+        private void ApplyLanguage()
+        {
+            BtnImportMap.Content = Localization.Get("ImportMap");
+            BtnStartSearch.Content = _isSearching ? Localization.Get("CancelSearch") : Localization.Get("StartSearch");
+            BtnToggleHeatmap.Content = Localization.Get("ToggleHeatmap");
+            ChkAutoUpdateHeatmap.Content = Localization.Get("AutoUpdateHeatmap");
+            CopyMacroButton.Content = Localization.Get("CopyMacro");
+            LblNodesVisited.Content = Localization.Get("NodesVisited");
+            LblTimeTaken.Content = Localization.Get("TimeTaken");
+            LblStartX.Content = Localization.Get("StartX");
+            LblStartY.Content = Localization.Get("StartY");
+            LblGoalX.Content = Localization.Get("GoalX");
+            LblGoalY.Content = Localization.Get("GoalY");
+            LblStartVSpeed.Content = Localization.Get("StartVSpeed");
+            TabStartParams.Header = Localization.Get("TabStart");
+            TabResults.Header = Localization.Get("TabResults");
+            BtnEditHitboxes.Content = Localization.Get("EditHitboxes");
+            ChkWaterOffset.Content = Localization.Get("WaterOffset");
+            ChkGoalOverSpike.Content = Localization.Get("GoalOverSpike");
+            ChkSnapSpike.Content = Localization.Get("SnapSpike");
+            ChkWrapH.Content = Localization.Get("WrapH");
+            ChkWrapV.Content = Localization.Get("WrapV");
+            LblInitialGravity.Content = Localization.Get("InitialGravity");
+            LblWalkSpeed.Content = Localization.Get("WalkSpeed");
+            LblFirstJump.Content = Localization.Get("FirstJump");
+            LblSecondJump.Content = Localization.Get("SecondJump");
+            LblGravity.Content = Localization.Get("Gravity");
+            LblMaxFall.Content = Localization.Get("MaxFall");
+            LblMaxJumps.Content = Localization.Get("MaxJumps");
+            BtnResetPhysics.Content = Localization.Get("ResetPhysics");
+            RbGravityNormal.Content = Localization.Get("GravityNormal");
+            RbGravityInverted.Content = Localization.Get("GravityInverted");
+            s.RefreshLocalizedResult();
+            UpdateButtonStates();
+        }
+
+        private void BoundParam_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (sender is not TextBox box) return;
+            var binding = box.GetBindingExpression(TextBox.TextProperty);
+            if (binding == null) return;
+
+            bool valid = box.Name switch
+            {
+                "TxtStartX" or "TxtGoalX" or "TxtGoalY" => int.TryParse(box.Text, out _),
+                "TxtStartY" or "TxtStartVSpeed" => double.TryParse(box.Text, out _),
+                _ => true
             };
 
-            if (dialog.ShowDialog() == CommonFileDialogResult.Ok)
-            {
-                string[] roomFolder = dialog.FileNames.ToArray();
-                foreach (string room in roomFolder)
-                {
-                    LabelFileName.Content = Path.Join(Path.GetFileName(room), "instances.txt");
-                    string roomDataFile = Path.Join(room, "instances.txt");
-                    string Text = File.ReadAllText(roomDataFile);
-                    string Extension = Path.GetExtension(roomDataFile);
-                    Map Map;
-                    try
-                    {
-                        Map = Parser.Parse(Extension, Text);
-
-                        ImageJMap.Source = Map.Bmp;
-                        s.CollisionMap = Map.CollisionMap;
-                        s.PlayerPath = new();
-                        s.Strat = "";
-                        if(Map.hasPlayerStart)
-                        {
-                            (s.StartX, s.StartY) = Map.PlayerStart;
-                        }
-                        else
-                        {
-                            continue;
-                        }
-
-                        if (Map.hasWarp)
-                        {
-                            (s.GoalX, s.GoalY) = Map.Warp;
-                        }
-                        else
-                        {
-                            continue;
-                        }
-                        SearchResult sr = s.RunAStar();
-                        ImageHeatMap.Source = VisualizeSearch.stateMap;
-
-                        if (sr.Success)
-                        {
-                            string outputPath = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jump Bruteforcer macros");
-                            Directory.CreateDirectory(outputPath);
-                            File.WriteAllText(Path.Join(outputPath, $"{Path.GetFileName(room)}.txt"), sr.Macro);
-
-                            CanvasWindow.UpdateLayout();
-                            DrawingVisual drawingVisual = new DrawingVisual();
-                            Rect renderBounds = new(CanvasWindow.RenderSize);
-                            using (DrawingContext drawingContext = drawingVisual.RenderOpen())
-                            {
-                                drawingContext.DrawRectangle(new VisualBrush(CanvasWindow), null, renderBounds);
-                            }
-                            RenderTargetBitmap target = new RenderTargetBitmap((int)renderBounds.Width, (int)renderBounds.Height, 96, 96, PixelFormats.Pbgra32);
-                            target.Render(drawingVisual);
-                            using (FileStream stream = new FileStream(Path.Join(outputPath, $"{Path.GetFileName(room)}.png"), FileMode.Create))
-                            {
-                                BitmapEncoder encoder = new PngBitmapEncoder();
-                                encoder.Frames.Add(BitmapFrame.Create(target));
-                                encoder.Save(stream);
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show("Failed to import map with error:\n" + ex.StackTrace);
-                    }
-                }
-               
-
-            }
+            if (valid)
+                binding.UpdateSource();
+            binding.UpdateTarget();
         }
+
+        private void LoadPhysicsToUI()
+        {
+            TxtWalkSpeed.Text = PhysicsParams.WalkSpeed.ToString();
+            TxtFirstJump.Text = PhysicsParams.FirstJump.ToString();
+            TxtSecondJump.Text = PhysicsParams.SecondJump.ToString();
+            TxtGravity.Text = PhysicsParams.Gravity.ToString();
+            TxtMaxFall.Text = PhysicsParams.MaxVSpeed.ToString();
+            TxtMaxJumps.Text = PhysicsParams.MaxJumps.ToString();
+        }
+
+        private void PhysicsParam_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (int.TryParse(TxtWalkSpeed.Text, out int walk) && walk > 0)
+                PhysicsParams.WalkSpeed = walk;
+            if (double.TryParse(TxtFirstJump.Text, out double fj) && fj > 0)
+                PhysicsParams.FirstJump = fj;
+            if (double.TryParse(TxtSecondJump.Text, out double sj) && sj > 0)
+                PhysicsParams.SecondJump = sj;
+            if (double.TryParse(TxtGravity.Text, out double g) && g > 0)
+                PhysicsParams.Gravity = g;
+            if (double.TryParse(TxtMaxFall.Text, out double mf) && mf > 0)
+                PhysicsParams.MaxVSpeed = mf;
+            if (int.TryParse(TxtMaxJumps.Text, out int mj))
+                PhysicsParams.MaxJumps = mj;
+            LoadPhysicsToUI();
+        }
+
+        private void BtnResetPhysics_Click(object sender, RoutedEventArgs e)
+        {
+            PhysicsParams.ResetDefaults();
+            LoadPhysicsToUI();
+        }
+
+        private void UpdateButtonStates()
+        {
+            CopyMacroButton.IsEnabled = !string.IsNullOrEmpty(s.Macro);
+            BtnToggleHeatmap.IsEnabled = _hasHeatmap;
+            ChkAutoUpdateHeatmap.IsEnabled = _isSearching;
+        }
+
+        private void ComboLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_updatingLanguage || ComboLanguage.SelectedItem is not ComboBoxItem item) return;
+
+            string lang = (string)item.Tag;
+            Settings.Default.Language = lang;
+            Settings.Default.Save();
+            Localization.SetLanguage(lang);
+            ApplyLanguage();
+        }
+
         private void ButtonSelectJMap_Click(object sender, RoutedEventArgs e)
         {
             OpenFileDialog o = new()
@@ -120,52 +189,212 @@ namespace Jump_Bruteforcer
             {
                 string FileName = o.FileName;
                 LabelFileName.Content = o.SafeFileName;
+                _currentMapPath = FileName;
 
-                string Text = File.ReadAllText(FileName);
-                string Extension = System.IO.Path.GetExtension(FileName);
-                Map Map;
-                try
-                {
-                    Map = Parser.Parse(Extension, Text);
-
-                    ImageJMap.Source = Map.Bmp;
-                    s.CollisionMap = Map.CollisionMap;
-                    ImageHeatMap.Source = new WriteableBitmap(Map.WIDTH, Map.HEIGHT, 96, 96, PixelFormats.Bgra32, null);
-                    s.PlayerPath = new();
-                    s.Strat = "";
-                    if (Map.hasPlayerStart)
-                    {
-                        (s.StartX, s.StartY) = Map.PlayerStart;
-                    }
-
-                    if (Map.hasWarp)
-                    {
-                        (s.GoalX, s.GoalY) = Map.Warp;
-                    }
-
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Failed to import map with error:\n" + ex.Message);
-                }
-
+                LoadMapFromFile(FileName);
             }
 
 
         }
 
-        private void ButtonStartSearch_Click(object sender, RoutedEventArgs e)
+        private void LoadMapFromFile(string FileName)
         {
-            SearchResult sr = s.RunAStar();
-            System.GC.Collect();
-            ImageHeatMap.Source = VisualizeSearch.stateMap;
-            Topmost = true;
-            Topmost = false;
+            // Importing a map cancels any in-progress search and resets UI state
+            if (_isSearching)
+            {
+                _searchCts?.Cancel();
+                _isSearching = false;
+                StopAutoHeatmap();
+                BtnStartSearch.Content = Localization.Get("StartSearch");
+            }
+
+            string Text = File.ReadAllText(FileName);
+            string Extension = System.IO.Path.GetExtension(FileName);
+            Map Map;
+            try
+            {
+                Map = Parser.Parse(Extension, Text);
+
+                ImageJMap.Source = null;
+                ImageJMap.Source = Map.Bmp;
+                s.CollisionMap = Map.CollisionMap;
+
+                // Clear heatmap data but keep the user's selection
+                var blank = new WriteableBitmap(Map.WIDTH, Map.HEIGHT, 96, 96, PixelFormats.Bgra32, null);
+                VisualizeSearch.stateMap = blank;
+                VisualizeSearch.heuristicMap = new WriteableBitmap(Map.WIDTH, Map.HEIGHT, 96, 96, PixelFormats.Bgra32, null);
+                ImageHeatMap.Source = blank;
+                _hasHeatmap = false;
+
+                s.PlayerPath = new();
+                PathCanvas.Children.Clear();
+                s.Strat = "";
+                s.Macro = "";
+                s.NodesVisited = "0";
+                s.TimeTaken = "00:00:00.00";
+
+                if (Map.hasPlayerStart)
+                {
+                    (s.StartX, s.StartY) = Map.PlayerStart;
+                }
+
+                if (Map.hasWarp)
+                {
+                    (s.GoalX, s.GoalY) = Map.Warp;
+                }
+
+                UpdateButtonStates();
+                MainTabControl.SelectedItem = TabStartParams;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Localization.Format("ImportFailed", ex.Message), Localization.Get("ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
-        private void ButtonToggleHeatmap_Click(object sender, RoutedEventArgs e)
+        private void BtnEditHitboxes_Click(object sender, RoutedEventArgs e)
         {
-            heatMapIndex = (heatMapIndex + 1) % 3;
+            var editor = new HitboxEditorWindow { Owner = this };
+            editor.HitboxesChanged += () =>
+            {
+                if (!string.IsNullOrEmpty(_currentMapPath) && File.Exists(_currentMapPath))
+                {
+                    LoadMapFromFile(_currentMapPath);
+                }
+            };
+            editor.ShowDialog();
+        }
+
+        private async void ButtonStartSearch_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isSearching)
+            {
+                _searchCts?.Cancel();
+                return;
+            }
+
+            _isSearching = true;
+            _searchCts = new CancellationTokenSource();
+            BtnStartSearch.Content = Localization.Get("CancelSearch");
+            UpdateButtonStates();
+            StartAutoHeatmapIfEnabled();
+            MainTabControl.SelectedItem = TabResults;
+            s.NodesVisited = "0";
+            s.TimeTaken = "00:00:00.00";
+            s.Strat = "";
+            s.PlayerPath = new();
+            PathCanvas.Children.Clear();
+            s.Macro = "";
+
+            var progress = new Progress<(int nodes, TimeSpan elapsed)>(p =>
+            {
+                s.NodesVisited = p.nodes.ToString();
+                s.TimeTaken = p.elapsed.ToString(@"hh\:mm\:ss\.ff");
+            });
+
+            try
+            {
+                var token = _searchCts.Token;
+                // Generate distance heatmap on UI thread before background search
+                s.FloodFill();
+                VisualizeSearch.HeuristicMap(s.GoalDistance);
+                _hasHeatmap = true;
+                UpdateButtonStates();
+                ApplyHeatmapSelection();
+
+                SearchResult sr = await Task.Run(() =>
+                {
+                    return s.RunAStar(token, (nodes, elapsed) =>
+                    {
+                        ((IProgress<(int, TimeSpan)>)progress).Report((nodes, elapsed));
+                    });
+                }, token);
+
+                s.ApplyResultsOnUiThread();
+                DrawPathSegments();
+                try
+                {
+                    ApplyHeatmapSelection();
+                }
+                catch { }
+                Topmost = true;
+                Topmost = false;
+                MainTabControl.SelectedItem = TabResults;
+                UpdateButtonStates();
+            }
+            catch (OperationCanceledException)
+            {
+                s.Strat = Localization.Get("SearchCancelled");
+            }
+            finally
+            {
+                _isSearching = false;
+                StopAutoHeatmap();
+                BtnStartSearch.Content = Localization.Get("StartSearch");
+                UpdateButtonStates();
+                _searchCts?.Dispose();
+                _searchCts = null;
+            }
+        }
+
+        private void ChkAutoUpdateHeatmap_Changed(object sender, RoutedEventArgs e)
+        {
+            if (ChkAutoUpdateHeatmap.IsChecked == null) return;
+            Settings.Default.AutoUpdateHeatmap = ChkAutoUpdateHeatmap.IsChecked == true;
+            Settings.Default.Save();
+            if (ChkAutoUpdateHeatmap.IsChecked == true && _isSearching)
+                StartAutoHeatmapIfEnabled();
+            else
+                StopAutoHeatmap();
+        }
+
+        private void StartAutoHeatmapIfEnabled()
+        {
+            if (ChkAutoUpdateHeatmap.IsChecked != true || !_isSearching) return;
+            StopAutoHeatmap();
+            _heatmapCts = new CancellationTokenSource();
+            var token = _heatmapCts.Token;
+            Task.Run(async () =>
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        var (closed, open) = s.TakeSnapshot();
+                        if (closed != null && open != null)
+                        {
+                            byte[]? buffer = VisualizeSearch.BuildStateMapBuffer(closed, open);
+                            if (buffer != null)
+                            {
+                                Dispatcher.Invoke(() =>
+                                {
+                                    if (heatMapIndex != 1) return;
+                                    if (VisualizeSearch.stateMap == null ||
+                                        VisualizeSearch.stateMap.PixelWidth != Map.WIDTH)
+                                    {
+                                        VisualizeSearch.stateMap = new WriteableBitmap(Map.WIDTH, Map.HEIGHT, 96, 96, PixelFormats.Bgra32, null);
+                                    }
+                                    VisualizeSearch.stateMap.WritePixels(new Int32Rect(0, 0, Map.WIDTH, Map.HEIGHT), buffer, Map.WIDTH * 4, 0);
+                                    ImageHeatMap.Source = VisualizeSearch.stateMap;
+                                });
+                            }
+                        }
+                    }
+                    catch { }
+                    try { await Task.Delay(400, token); } catch { break; }
+                }
+            }, token);
+        }
+
+        private void StopAutoHeatmap()
+        {
+            _heatmapCts?.Cancel();
+            _heatmapCts?.Dispose();
+            _heatmapCts = null;
+        }
+
+        private void ApplyHeatmapSelection()
+        {
             switch (heatMapIndex)
             {
                 case 0:
@@ -180,19 +409,78 @@ namespace Jump_Bruteforcer
                     ImageHeatMap.Source = VisualizeSearch.heuristicMap;
                     break;
             }
-            
+        }
 
+        private void ButtonToggleHeatmap_Click(object sender, RoutedEventArgs e)
+        {
+            heatMapIndex = (heatMapIndex + 1) % 3;
+            ApplyHeatmapSelection();
         }
 
 
         private void ImageJMap_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            (s.StartX, s.StartY) = ((int)e.GetPosition(ImageJMap).X, e.GetPosition(ImageJMap).Y);
+            var pos = e.GetPosition(ImageJMap);
+            int x = (int)pos.X;
+            double y = pos.Y;
+            // Displayed marker is the equivalent collision point.
+            // Under inverted gravity the display is logicalY+3, so store logicalY = clickY-3.
+            if (s.StartInvertedGravity)
+                y -= 3;
+            (s.StartX, s.StartY) = (x, y);
         }
 
         private void ImageJMap_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
         {
             (s.GoalX, s.GoalY) = ((int)e.GetPosition(ImageJMap).X, (int)e.GetPosition(ImageJMap).Y);
+        }
+
+        private void RbGravity_Changed(object sender, RoutedEventArgs e)
+        {
+            if (RbGravityInverted == null) return;
+            s.StartInvertedGravity = RbGravityInverted.IsChecked == true;
+        }
+
+        private void ChkWaterOffset_Changed(object sender, RoutedEventArgs e)
+        {
+            Player.UseWaterGravityOffset = ChkWaterOffset.IsChecked == true;
+        }
+
+        private void ChkGoalOverSpike_Changed(object sender, RoutedEventArgs e)
+        {
+            Player.GoalPriorityOverSpike = ChkGoalOverSpike.IsChecked == true;
+        }
+
+        private void ChkWrap_Changed(object sender, RoutedEventArgs e)
+        {
+            MapWrap.Horizontal = ChkWrapH.IsChecked == true;
+            MapWrap.Vertical = ChkWrapV.IsChecked == true;
+            Settings.Default.WrapHorizontal = MapWrap.Horizontal;
+            Settings.Default.WrapVertical = MapWrap.Vertical;
+            Settings.Default.Save();
+        }
+
+        private void ChkSnapSpike_Changed(object sender, RoutedEventArgs e)
+        {
+            Player.KillOnPlatformSnapIntoSpike = ChkSnapSpike.IsChecked == true;
+        }
+
+        private void DrawPathSegments()
+        {
+            PathCanvas.Children.Clear();
+            foreach (var seg in SearchOutput.LastSegments)
+            {
+                if (seg.Count == 0) continue;
+                PathCanvas.Children.Add(new Polyline
+                {
+                    Points = seg,
+                    Stroke = System.Windows.Media.Brushes.Lime,
+                    StrokeThickness = 2,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+            }
         }
 
         private void CopyMacroButton_Click(object sender, RoutedEventArgs e)
@@ -203,4 +491,3 @@ namespace Jump_Bruteforcer
 
     }
 }
-

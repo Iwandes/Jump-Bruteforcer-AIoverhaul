@@ -56,17 +56,17 @@ namespace Jump_Bruteforcer
         }
         public bool onWarp(int x, double y)
         {
-            int yRounded = (int)Math.Round(y);
-            return (uint)x < Map.WIDTH && (uint)yRounded < Map.HEIGHT &&
-                (collisionCells[PixelIndex(x, yRounded)] & CollisionType.Warp) != CollisionType.None;
+            x = MapWrap.WrapX(x);
+            int yRounded = MapWrap.WrapY((int)Math.Round(y));
+            if (!MapWrap.InBounds(x, yRounded)) return false;
+            return (collisionCells[PixelIndex(x, yRounded)] & CollisionType.Warp) != CollisionType.None;
         }
         public VineDistance GetVineDistance(int x, double y, ObjectType vine, bool facingRight)
         {
-            int yRounded = (int)Math.Round(y);
-            if (!((uint)x < Map.WIDTH & (uint)yRounded < Map.HEIGHT))
-            {
+            x = MapWrap.WrapX(x);
+            int yRounded = MapWrap.WrapY((int)Math.Round(y));
+            if (!MapWrap.InBounds(x, yRounded))
                 return VineDistance.FAR;
-            }
             int variant = vine == ObjectType.VineRight
                 ? facingRight ? (int)VineArrayIdx.VINERIGHTFACINGRIGHT : (int)VineArrayIdx.VINERIGHTFACINGLEFT
                 : facingRight ? (int)VineArrayIdx.VINELEFTFACINGRIGHT : (int)VineArrayIdx.VINELEFTFACINGLEFT;
@@ -75,11 +75,10 @@ namespace Jump_Bruteforcer
 
         internal VineDistances GetVineDistances(int x, double y)
         {
-            int yRounded = (int)Math.Round(y);
-            if ((uint)x >= Map.WIDTH || (uint)yRounded >= Map.HEIGHT)
-            {
+            x = MapWrap.WrapX(x);
+            int yRounded = MapWrap.WrapY((int)Math.Round(y));
+            if (!MapWrap.InBounds(x, yRounded))
                 return default;
-            }
 
             int index = PixelIndex(x, yRounded) * VineVariantCount;
             return new VineDistances(
@@ -139,10 +138,11 @@ namespace Jump_Bruteforcer
         /// <returns></returns>
         public CollisionType GetCollisionTypes(int x, double y, bool invertedGrav)
         {
-            int yRounded = (int)Math.Round(y + (invertedGrav ? 3 : 0));
-            return (uint)x < Map.WIDTH && (uint)yRounded < Map.HEIGHT
-                ? collisionCells[PixelIndex(x, yRounded)]
-                : CollisionType.None;
+            int yRounded = MapWrap.WrapY((int)Math.Round(y + (invertedGrav ? 3 : 0)));
+            x = MapWrap.WrapX(x);
+            if (!MapWrap.InBounds(x, yRounded))
+                return CollisionType.None;
+            return collisionCells[PixelIndex(x, yRounded)];
         }
 
         private static int PixelIndex(int x, int y) => y * Map.WIDTH + x;
@@ -156,6 +156,9 @@ namespace Jump_Bruteforcer
         /// <returns></returns>
         public Object? GetCollidingPlatform(int x, int y, int minInstanceNum)
         {
+            x = MapWrap.WrapX(x);
+            y = MapWrap.WrapY(y);
+            if (!MapWrap.InBounds(x, y)) return null;
             Object? result = null;
             int lowestInstanceNum = int.MaxValue;
             foreach (Object platform in Platforms)

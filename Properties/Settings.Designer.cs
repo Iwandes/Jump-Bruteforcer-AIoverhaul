@@ -22,5 +22,53 @@ namespace Jump_Bruteforcer.Properties {
                 return defaultInstance;
             }
         }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("en")]
+        public string Language {
+            get {
+                return ((string)(this["Language"]));
+            }
+            set {
+                this["Language"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool AutoUpdateHeatmap {
+            get {
+                return ((bool)(this["AutoUpdateHeatmap"]));
+            }
+            set {
+                this["AutoUpdateHeatmap"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool WrapHorizontal {
+            get {
+                return ((bool)(this["WrapHorizontal"]));
+            }
+            set {
+                this["WrapHorizontal"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool WrapVertical {
+            get {
+                return ((bool)(this["WrapVertical"]));
+            }
+            set {
+                this["WrapVertical"] = value;
+            }
+        }
     }
 }

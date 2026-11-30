@@ -65,7 +65,40 @@ namespace Jump_Bruteforcer
             StateMap(closedSet, openStates);
         }
 
+        public static byte[]? BuildStateMapBuffer(int[] closedStates, int[] openStates)
+        {
+            int maxStatesPerPx = 0;
+            for (int i = 0; i < closedStates.Length; i++)
+                maxStatesPerPx = Math.Max(maxStatesPerPx, closedStates[i] + openStates[i]);
+            if (maxStatesPerPx == 0) return null;
 
+            byte[] buffer = new byte[Map.WIDTH * Map.HEIGHT * 4];
+            for (int y = 0; y < Map.HEIGHT; y++)
+            {
+                int rowStart = y * Map.WIDTH;
+                for (int x = 0; x < Map.WIDTH; x++)
+                {
+                    int index = rowStart + x;
+                    int sum = openStates[index] + closedStates[index];
+                    if (sum == 0) continue;
+                    int colorIndex = (int)((double)sum / maxStatesPerPx * 255);
+                    if (colorIndex > 255) colorIndex = 255;
+                    Color color = (Color)ColorConverter.ConvertFromString(cmap[colorIndex]);
+                    double brightness = (double)closedStates[index] / Math.Max(openStates[index], closedStates[index]);
+                    int off = index * 4;
+                    buffer[off] = (byte)(color.B * brightness);
+                    buffer[off + 1] = (byte)(color.G * brightness);
+                    buffer[off + 2] = (byte)(color.R * brightness);
+                    buffer[off + 3] = 255;
+                }
+            }
+            return buffer;
+        }
+
+        public static void CountStatesFromSnapshot(int[] closedSet, int[] openStates)
+        {
+            StateMap(closedSet, openStates);
+        }
 
         public static void StateMap(int[,] closedStates, int[,] openStates)
         {

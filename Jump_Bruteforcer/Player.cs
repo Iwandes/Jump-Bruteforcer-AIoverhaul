@@ -20,6 +20,18 @@ namespace Jump_Bruteforcer
 
     public static class Player
     {
+        /// <summary>
+        /// When true, water types are checked with the gravity-based 1-pixel offset (original behavior).
+        /// When false, water is checked at the current position.
+        /// </summary>
+        public static bool UseWaterGravityOffset { get; set; } = false;
+        /// <summary>When true, simultaneous spike and goal counts as goal instead of death.</summary>
+        public static bool GoalPriorityOverSpike { get; set; } = false;
+        /// <summary>When true, snapping onto a platform Y that touches a spike is immediate death.</summary>
+        public static bool KillOnPlatformSnapIntoSpike { get; set; } = false;
+        /// <summary>Manual goal used for spike-vs-goal priority. Set by the search.</summary>
+        public static (int x, int y)? ActiveGoal;
+
         private const CollisionType SingleJumpCollisions =
             CollisionType.Solid | CollisionType.Water1 | CollisionType.Platform;
         private const CollisionType AnyJumpCollisions =
@@ -33,6 +45,14 @@ namespace Jump_Bruteforcer
         /// <param name="type"></param>
         /// <param name="CollisionMap"></param>
         /// <returns></returns>
+
+        private static bool IsOnGoalOrWarp(int x, double y, CollisionMap map)
+        {
+            if (map.onWarp(x, y)) return true;
+            if (ActiveGoal is (int gx, int gy))
+                return Math.Abs(x - gx) <= 1 && (int)Math.Round(y) == gy;
+            return false;
+        }
 
         private static bool PlaceMeeting(int x, double y, bool kidUpsidedown, CollisionType type, CollisionMap CollisionMap)
         {
@@ -54,8 +74,9 @@ namespace Jump_Bruteforcer
 
         public static bool IsAlive(State state)
         {
-            bool inbounds = state.X is >= 0 and <= Map.WIDTH - 1 & state.Y is >= 0 and <= Map.HEIGHT - 1;
-            return inbounds;
+            int x = MapWrap.WrapX(state.X);
+            int y = MapWrap.WrapY((int)Math.Round(state.Y));
+            return MapWrap.InBounds(x, y);
         }
 
 
@@ -86,8 +107,20 @@ namespace Jump_Bruteforcer
             VineDistances vines = collisionMap.GetVineDistances(state.X, state.Y);
             bool onPlatformCollision = (collisionMap.GetCollisionTypes(
                 state.X, state.Y + onPlatformOffset, kidUpsidedown) & CollisionType.Platform) != CollisionType.None;
-            CollisionType jumpCollision = collisionMap.GetCollisionTypes(
+
+            // Solid/Platform still use the 1-pixel offset (below/above depending on gravity).
+            // Water detection: configurable between current position and gravity-offset position.
+            CollisionType offsetCollision = collisionMap.GetCollisionTypes(
                 state.X, state.Y + checkOffset, kidUpsidedown);
+            CollisionType currentCollision = collisionMap.GetCollisionTypes(
+                state.X, state.Y, kidUpsidedown);
+            const CollisionType WaterTypes =
+                CollisionType.Water1 | CollisionType.Water2 | CollisionType.Water3 | CollisionType.CatharsisWater;
+            CollisionType waterSource = UseWaterGravityOffset ? offsetCollision : currentCollision;
+            CollisionType jumpCollision =
+                (offsetCollision & (CollisionType.Solid | CollisionType.Platform)) |
+                (waterSource & WaterTypes);
+
             bool vineSpaceFree = (collisionMap.GetCollisionTypes(
                 state.X, state.Y + vineOffset, globalGravInverted) & CollisionType.Solid) == CollisionType.None;
 
@@ -116,6 +149,7 @@ namespace Jump_Bruteforcer
         internal static State? Update(State state, Input input, CollisionMap collisionMap, PlayerUpdateContext context)
         {
             (int x, double y, double vSpeed, double hSpeed, Bools flags) = (state.X, state.Y, state.VSpeed, 0, state.Flags);
+            byte jumpsLeft = state.JumpsLeft;
             (int xPrevious, double yPrevious) = (state.X, state.Y);
 
             //corresponds to global.grav = 1
@@ -154,44 +188,72 @@ namespace Jump_Bruteforcer
                 : collisionMap.GetVineDistance(x, y, ObjectType.VineRight, facingRight);
             if (h == -1 && vineRDistance != VineDistance.EDGE || h == 1 && (vineLDistanace == VineDistance.CORNER || vineLDistanace == VineDistance.FAR))
             {
-                hSpeed = h * PhysicsParams.WALKING_SPEED;
+                hSpeed = h * PhysicsParams.WalkSpeed;
             }
             int onPlatformOffset = kidUpsidedown ? -4 : 4;
             bool onPlatformCollision = usePreparedContext
                 ? context.OnPlatformCollision
                 : PlaceMeeting(x, y + onPlatformOffset, kidUpsidedown, CollisionType.Platform, collisionMap);
             flags = onPlatformCollision ? flags | (flags & Bools.OnPlatform) : flags & ~Bools.OnPlatform;
-            vSpeed = Math.Clamp(vSpeed, -PhysicsParams.MAX_VSPEED, PhysicsParams.MAX_VSPEED);
+            vSpeed = Math.Clamp(vSpeed, -PhysicsParams.MaxVSpeed, PhysicsParams.MaxVSpeed);
             //  playerJump
             int vspeedDirection = globalGravInverted ? -1 : 1;
             if ((input & Input.Jump) == Input.Jump)
             {
                 double checkOffset = globalGravInverted ? -1 : 1;
-                CollisionType jumpCollision = usePreparedContext
-                    ? context.JumpCollision
-                    : collisionMap.GetCollisionTypes(x, y + checkOffset, kidUpsidedown);
+                CollisionType jumpCollision;
+                if (usePreparedContext)
+                {
+                    jumpCollision = context.JumpCollision;
+                }
+                else
+                {
+                    CollisionType offsetCollision = collisionMap.GetCollisionTypes(
+                        x, y + checkOffset, kidUpsidedown);
+                    CollisionType atCurrentPos = collisionMap.GetCollisionTypes(
+                        x, y, kidUpsidedown);
+                    const CollisionType WaterTypes =
+                        CollisionType.Water1 | CollisionType.Water2 | CollisionType.Water3 | CollisionType.CatharsisWater;
+                    jumpCollision =
+                        (offsetCollision & (CollisionType.Solid | CollisionType.Platform)) |
+                        (atCurrentPos & WaterTypes);
+                }
 
-                if ((jumpCollision & SingleJumpCollisions) != CollisionType.None || (flags & Bools.OnPlatform) == Bools.OnPlatform)
+                bool infinite = PhysicsParams.MaxJumps < 0;
+                bool allowWater = PhysicsParams.MaxJumps >= 2;
+                bool onGround = (jumpCollision & SingleJumpCollisions) != CollisionType.None || (flags & Bools.OnPlatform) == Bools.OnPlatform;
+                double first = Math.Abs(PhysicsParams.FirstJump);
+                double second = Math.Abs(PhysicsParams.SecondJump);
+
+                if (onGround && PhysicsParams.MaxJumps != 0)
                 {
-                    vSpeed = vspeedDirection * PhysicsParams.SJUMP_VSPEED;
-                    flags |= Bools.CanDJump;
+                    // Original: vspeedDirection * SJUMP_VSPEED, with SJUMP_VSPEED = -8.5
+                    vSpeed = vspeedDirection * -first;
+                    jumpsLeft = PhysicsParams.AirJumpsAfterGround();
                 }
-                else if ((flags & Bools.CanDJump) == Bools.CanDJump || (jumpCollision & CollisionType.Water2) != CollisionType.None)
+                else if (allowWater && (jumpCollision & CollisionType.Water2) != CollisionType.None)
                 {
-                    vSpeed = vspeedDirection * PhysicsParams.DJUMP_VSPEED;
-                    flags &= ~Bools.CanDJump;
+                    vSpeed = vspeedDirection * -second;
+                    jumpsLeft = infinite ? (byte)255 : (byte)Math.Max(0, jumpsLeft - 1);
                 }
-                else if ((flags & Bools.CanDJump) == Bools.CanDJump || (jumpCollision & CollisionType.Water3) != CollisionType.None)
+                else if (allowWater && (jumpCollision & CollisionType.Water3) != CollisionType.None)
                 {
-                    vSpeed = vspeedDirection * PhysicsParams.DJUMP_VSPEED;
-                    flags |= Bools.CanDJump;
+                    vSpeed = vspeedDirection * -second;
+                    jumpsLeft = PhysicsParams.AirJumpsAfterGround();
                 }
+                else if (jumpsLeft > 0)
+                {
+                    vSpeed = vspeedDirection * -second;
+                    if (!infinite)
+                        jumpsLeft--;
+                }
+                flags = jumpsLeft > 0 ? flags | Bools.CanDJump : flags & ~Bools.CanDJump;
 
             }
             //  playerVJump
             if ((input & Input.Release) == Input.Release & (vSpeed < 0 & !globalGravInverted | vSpeed > 0 & globalGravInverted))
             {
-                vSpeed *= PhysicsParams.RELEASE_MULTIPLIER;
+                vSpeed *= PhysicsParams.ReleaseMultiplier;
             }
             //more vines
             int vineOffset = globalGravInverted ? -1 : 1;
@@ -234,6 +296,7 @@ namespace Jump_Bruteforcer
                 Bools facingDirection = Bools.FacingRight & flags;
                 Bools invertedGravity = Bools.InvertedGravity & flags;
                 flags = facingDirection | invertedGravity | Bools.CanDJump;
+                jumpsLeft = PhysicsParams.AirJumpsAfterGround();
                 kidUpsidedown = true;
                 usePreparedContext = false;
                 goto beginningOfStepEvent;
@@ -247,12 +310,14 @@ namespace Jump_Bruteforcer
                 Bools facingDirection = Bools.FacingRight & flags;
                 Bools invertedGravity = Bools.InvertedGravity & flags;
                 flags = facingDirection | invertedGravity | Bools.CanDJump;
+                jumpsLeft = PhysicsParams.AirJumpsAfterGround();
                 kidUpsidedown = false;
             }
 
 
             //apply friction, gravity, hspeed/vspeed:
-            vSpeed += kidUpsidedown ? -PhysicsParams.GRAVITY : PhysicsParams.GRAVITY;
+            // Identical to the original: +Gravity under normal gravity, -Gravity when upside-down.
+            vSpeed += kidUpsidedown ? -PhysicsParams.Gravity : PhysicsParams.Gravity;
             x += (int)hSpeed;
             y += vSpeed;
             //collision event
@@ -284,6 +349,8 @@ namespace Jump_Bruteforcer
                             if (sign != 0)
                             {
                                 flags |= sign == vspeedDirection ? Bools.CanDJump : Bools.None;
+                                if (sign == vspeedDirection)
+                                    jumpsLeft = PhysicsParams.AirJumpsAfterGround();
                                 while (Math.Abs(vSpeed) >= 1 && PlaceFree(x, y + sign, kidUpsidedown, collisionMap))
                                 {
                                     y += sign;
@@ -307,20 +374,24 @@ namespace Jump_Bruteforcer
                         break;
 
                     case CollisionType.Killer:
+                        if (GoalPriorityOverSpike && IsOnGoalOrWarp(x, y, collisionMap))
+                            break;
                         return null;
                     case CollisionType.Platform:
                         
                         Object? platform = collisionMap.GetCollidingPlatform(x, y, minInstanceNum);
+                        var cfg = HitboxConfig.Current;
                         while (platform != null)
                         {
                             if (kidUpsidedown)
                             {
-                                if (y - vSpeed / 2 >= platform.Y + 15)
+                                if (y - vSpeed / 2 >= platform.Y + cfg.PlatformUpsideCheckOffset)
                                 {
-                                    y = platform.Y + 23;
+                                    y = platform.Y + cfg.PlatformLandOffsetUpside;
                                     vSpeed = 0;
                                     flags |= Bools.CanDJump;
                                     flags |= Bools.OnPlatform;
+                                    jumpsLeft = PhysicsParams.AirJumpsAfterGround();
 
                                 }
                             }
@@ -328,13 +399,18 @@ namespace Jump_Bruteforcer
                             {
                                 if (y - vSpeed / 2 <= platform.Y)
                                 {
-                                    y = platform.Y - 9;
+                                    y = platform.Y + cfg.PlatformLandOffsetNormal;
                                     vSpeed = 0;
                                     flags |= Bools.CanDJump;
                                     flags |= Bools.OnPlatform;
+                                    jumpsLeft = PhysicsParams.AirJumpsAfterGround();
 
                                 }
                             }
+
+                            if (KillOnPlatformSnapIntoSpike &&
+                                PlaceMeeting(x, y, kidUpsidedown, CollisionType.Killer, collisionMap))
+                                return null;
 
                             minInstanceNum = platform.instanceNum + 1;
                             platform = collisionMap.GetCollidingPlatform(x, (int)Math.Round(y), minInstanceNum);
@@ -373,7 +449,14 @@ namespace Jump_Bruteforcer
                 
             }
 
-            return new State() { X = x, Y = y, VSpeed = vSpeed, Flags = flags};
+            return new State()
+            {
+                X = MapWrap.WrapX(x),
+                Y = MapWrap.WrapY(y),
+                VSpeed = vSpeed,
+                Flags = flags,
+                JumpsLeft = jumpsLeft
+            };
         }
     }
 }
