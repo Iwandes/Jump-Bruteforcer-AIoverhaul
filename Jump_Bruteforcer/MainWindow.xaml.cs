@@ -45,6 +45,7 @@ namespace Jump_Bruteforcer
             s = new Search((200, 200), (300, 300), new CollisionMap(new Dictionary<(int, int), CollisionType>(), null));
             DataContext = s;
 
+            AppSettings.Load();
             LoadLanguage();
             LoadPhysicsToUI();
             ChkWaterOffset.IsChecked = Player.UseWaterGravityOffset;
