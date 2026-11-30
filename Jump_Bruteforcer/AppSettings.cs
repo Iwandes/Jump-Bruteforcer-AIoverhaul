@@ -7,8 +7,6 @@ namespace Jump_Bruteforcer
     {
         public static string Language { get; set; } = "en";
         public static bool AutoUpdateHeatmap { get; set; } = true;
-        public static bool WrapHorizontal { get; set; }
-        public static bool WrapVertical { get; set; }
 
         private static string FilePath
         {
@@ -31,8 +29,6 @@ namespace Jump_Bruteforcer
                 if (data == null) return;
                 Language = string.IsNullOrEmpty(data.Language) ? "en" : data.Language;
                 AutoUpdateHeatmap = data.AutoUpdateHeatmap;
-                WrapHorizontal = data.WrapHorizontal;
-                WrapVertical = data.WrapVertical;
             }
             catch
             {
@@ -47,9 +43,7 @@ namespace Jump_Bruteforcer
                 var data = new Data
                 {
                     Language = Language,
-                    AutoUpdateHeatmap = AutoUpdateHeatmap,
-                    WrapHorizontal = WrapHorizontal,
-                    WrapVertical = WrapVertical
+                    AutoUpdateHeatmap = AutoUpdateHeatmap
                 };
                 File.WriteAllText(FilePath, JsonSerializer.Serialize(data, JsonOptions));
             }
@@ -69,8 +63,6 @@ namespace Jump_Bruteforcer
         {
             public string Language { get; set; } = "en";
             public bool AutoUpdateHeatmap { get; set; } = true;
-            public bool WrapHorizontal { get; set; }
-            public bool WrapVertical { get; set; }
         }
     }
 }

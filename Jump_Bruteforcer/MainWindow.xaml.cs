@@ -23,6 +23,7 @@ namespace Jump_Bruteforcer
     {
         private Search s;
         private uint heatMapIndex = 1;
+        private bool _settingsReady;
         private bool _updatingLanguage;
         private string? _currentMapPath;
         private Map? _currentMap;
@@ -49,12 +50,9 @@ namespace Jump_Bruteforcer
             LoadLanguage();
             LoadPhysicsToUI();
             ChkWaterOffset.IsChecked = Player.UseWaterGravityOffset;
-            AppSettings.Load();
             ChkAutoUpdateHeatmap.IsChecked = AppSettings.AutoUpdateHeatmap;
-            ChkWrapH.IsChecked = AppSettings.WrapHorizontal;
-            ChkWrapV.IsChecked = AppSettings.WrapVertical;
-            MapWrap.Horizontal = AppSettings.WrapHorizontal;
-            MapWrap.Vertical = AppSettings.WrapVertical;
+            ChkAutoUpdateHeatmap.IsEnabled = true;
+            _settingsReady = true;
         }
 
         private void LoadLanguage()
@@ -189,12 +187,12 @@ namespace Jump_Bruteforcer
         {
             CopyMacroButton.IsEnabled = !string.IsNullOrEmpty(s.Macro);
             BtnToggleHeatmap.IsEnabled = _hasHeatmap;
-            ChkAutoUpdateHeatmap.IsEnabled = _isSearching;
+            ChkAutoUpdateHeatmap.IsEnabled = true;
         }
 
         private void ComboLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_updatingLanguage || ComboLanguage.SelectedItem is not ComboBoxItem item) return;
+            if (!_settingsReady || _updatingLanguage || ComboLanguage.SelectedItem is not ComboBoxItem item) return;
 
             string lang = (string)item.Tag;
             AppSettings.Language = lang;
@@ -376,7 +374,7 @@ namespace Jump_Bruteforcer
 
         private void ChkAutoUpdateHeatmap_Changed(object sender, RoutedEventArgs e)
         {
-            if (ChkAutoUpdateHeatmap.IsChecked == null) return;
+            if (!_settingsReady || ChkAutoUpdateHeatmap.IsChecked == null) return;
             AppSettings.AutoUpdateHeatmap = ChkAutoUpdateHeatmap.IsChecked == true;
             AppSettings.Save();
             if (ChkAutoUpdateHeatmap.IsChecked == true && _isSearching)
@@ -495,9 +493,6 @@ namespace Jump_Bruteforcer
             if (_isSearching)
             {
                 _wrapDirty = true;
-                AppSettings.WrapHorizontal = ChkWrapH.IsChecked == true;
-                AppSettings.WrapVertical = ChkWrapV.IsChecked == true;
-                AppSettings.Save();
                 return;
             }
             ApplyWrapFromUi();
@@ -525,9 +520,6 @@ namespace Jump_Bruteforcer
         {
             MapWrap.Horizontal = ChkWrapH.IsChecked == true;
             MapWrap.Vertical = ChkWrapV.IsChecked == true;
-            AppSettings.WrapHorizontal = MapWrap.Horizontal;
-            AppSettings.WrapVertical = MapWrap.Vertical;
-            AppSettings.Save();
             if (_currentMap != null)
                 _collisionReady = RebuildCollisionAsync(_currentMap);
         }

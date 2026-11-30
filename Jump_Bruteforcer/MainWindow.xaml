@@ -179,7 +179,7 @@
                             <Button x:Name="CopyMacroButton" Content="Copy Macro" Height="24" Width="96" Margin="0,0,6,0" Click="CopyMacroButton_Click" IsEnabled="False"/>
                             <Button x:Name="BtnToggleHeatmap" Content="Toggle Heatmap" Height="24" Width="110" Margin="0,0,6,0" Click="ButtonToggleHeatmap_Click" IsEnabled="False"/>
                         </StackPanel>
-                        <CheckBox x:Name="ChkAutoUpdateHeatmap" Content="Auto-update heatmap" Margin="0,2,0,0" IsChecked="True" Checked="ChkAutoUpdateHeatmap_Changed" Unchecked="ChkAutoUpdateHeatmap_Changed" IsEnabled="False"/>
+                        <CheckBox x:Name="ChkAutoUpdateHeatmap" Content="Auto-update heatmap" Margin="0,2,0,0" IsChecked="True" Checked="ChkAutoUpdateHeatmap_Changed" Unchecked="ChkAutoUpdateHeatmap_Changed"/>
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
                         <TextBlock Text="{Binding Strat}" TextWrapping="Wrap" FontFamily="Consolas" Margin="0,4"/>
