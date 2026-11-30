@@ -14,6 +14,8 @@ namespace Jump_Bruteforcer
         /// <returns>a tuple containing the list of inputs and a PointCollection representing the path</returns>
         public static List<PointCollection> LastSegments { get; private set; } = new();
 
+        public static void ClearSegments() => LastSegments = new();
+
         public static (List<Input> Inputs, PointCollection Points) GetPath(PlayerNode root, int endNode, PathLinkStore pathLinks, CollisionMap collisionMap)
         {
             List<Input> inputs = new List<Input>();

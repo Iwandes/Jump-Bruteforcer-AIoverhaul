@@ -61,6 +61,16 @@ namespace Jump_Bruteforcer
             if (!MapWrap.InBounds(x, yRounded)) return false;
             return (collisionCells[PixelIndex(x, yRounded)] & CollisionType.Warp) != CollisionType.None;
         }
+        public bool HasVine()
+        {
+            for (int i = 0; i < vineDistanceCells.Length; i++)
+            {
+                if (vineDistanceCells[i] != VineDistance.FAR)
+                    return true;
+            }
+            return false;
+        }
+
         public VineDistance GetVineDistance(int x, double y, ObjectType vine, bool facingRight)
         {
             x = MapWrap.WrapX(x);
@@ -163,17 +173,42 @@ namespace Jump_Bruteforcer
             int lowestInstanceNum = int.MaxValue;
             foreach (Object platform in Platforms)
             {
-                if (platform.instanceNum >= minInstanceNum &&
-                    platform.instanceNum < lowestInstanceNum &&
-                    platform.bbox.Contains(x, y))
-                {
-                    result = platform;
-                    lowestInstanceNum = platform.instanceNum;
-                }
+                if (platform.instanceNum < minInstanceNum || platform.instanceNum >= lowestInstanceNum || platform.bbox == null)
+                    continue;
+                if (!PlatformContains(platform, x, y))
+                    continue;
+                result = platform;
+                lowestInstanceNum = platform.instanceNum;
             }
 
             return result;
         }
+
+        private static bool PlatformContains(Object platform, int x, int y)
+        {
+            if (platform.bbox == null) return false;
+            if (platform.bbox.Contains(x, y)) return true;
+            if (MapWrap.Horizontal)
+            {
+                if (platform.bbox.Contains(x - Map.WIDTH, y) || platform.bbox.Contains(x + Map.WIDTH, y))
+                    return true;
+            }
+            if (MapWrap.Vertical)
+            {
+                if (platform.bbox.Contains(x, y - Map.HEIGHT) || platform.bbox.Contains(x, y + Map.HEIGHT))
+                    return true;
+            }
+            if (MapWrap.Horizontal && MapWrap.Vertical)
+            {
+                if (platform.bbox.Contains(x - Map.WIDTH, y - Map.HEIGHT) ||
+                    platform.bbox.Contains(x - Map.WIDTH, y + Map.HEIGHT) ||
+                    platform.bbox.Contains(x + Map.WIDTH, y - Map.HEIGHT) ||
+                    platform.bbox.Contains(x + Map.WIDTH, y + Map.HEIGHT))
+                    return true;
+            }
+            return false;
+        }
+
         public Object? GetCollidingPlatform(int x, double y, int minInstanceNum)
         {
             return GetCollidingPlatform(x, (int)Math.Round(y), minInstanceNum);

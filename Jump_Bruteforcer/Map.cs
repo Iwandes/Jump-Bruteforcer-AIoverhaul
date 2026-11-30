@@ -26,8 +26,8 @@ namespace Jump_Bruteforcer
     public class Map
     {
         private readonly ImmutableArray<Object> Objects;
-        public ImageSource Bmp { get; init; }
-        public CollisionMap CollisionMap { get; init; }
+        public ImageSource Bmp { get; private set; }
+        public CollisionMap CollisionMap { get; private set; }
         public const int WIDTH = 801, HEIGHT = 609;
         public bool hasPlayerStart { get; init; } = false;
         public (int, int) PlayerStart { get; init; }
@@ -58,9 +58,34 @@ namespace Jump_Bruteforcer
             }
             objects.Sort(Comparer<Object>.Create((o1, o2) => o1.CollisionType.CompareTo(o2.CollisionType)));
             Objects = [.. objects];
-            (var cmap, var vineDistance) = GenerateCollisionMap();
-            CollisionMap = new(cmap, platforms, vineDistance);
-            Bmp = GenerateCollisionImage();
+            RebuildCollision();
+        }
+
+        public readonly record struct CollisionBuild(CollisionMap Map, byte[] ImageBytes);
+
+        public CollisionBuild BuildCollisionOffThread()
+        {
+            (var cmap, var vines) = GenerateCollisionMap();
+            var platforms = Objects.Where(o => o.ObjectType == ObjectType.Platform).ToList();
+            var collision = new CollisionMap(cmap, platforms, vines);
+            return new CollisionBuild(collision, RenderCollisionBmp(collision));
+        }
+
+        public void ApplyCollisionBuild(CollisionBuild build)
+        {
+            CollisionMap = build.Map;
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = new MemoryStream(build.ImageBytes);
+            image.EndInit();
+            image.Freeze();
+            Bmp = image;
+        }
+
+        public void RebuildCollision()
+        {
+            ApplyCollisionBuild(BuildCollisionOffThread());
         }
 
         static readonly List<(CollisionType, Color)> CollisionTypeColors = new()
@@ -76,21 +101,16 @@ namespace Jump_Bruteforcer
             {(CollisionType.GravityArrowUp, Color.FromRgb(255, 128, 128))},
             {(CollisionType.GravityArrowDown, Color.FromRgb(138, 228, 255))},
         };
-        private BitmapImage GenerateCollisionImage()
+        private static byte[] RenderCollisionBmp(CollisionMap collisionMap)
         {
-            // using a bitmap for now just because idk how id do this otherwise
-            System.Drawing.Bitmap bitmap = new(WIDTH, HEIGHT);
-
+            using var bitmap = new System.Drawing.Bitmap(WIDTH, HEIGHT);
             for (int y = 0; y < HEIGHT; y++)
             {
                 for (int x = 0; x < WIDTH; x++)
                 {
-                    CollisionType type = CollisionMap.Collision[x, y];
-
+                    CollisionType type = collisionMap.Collision[x, y];
                     int colors = 0;
                     int r = 0, g = 0, b = 0;
-
-                    // add colors for each collision type present
                     foreach ((CollisionType t, Color c) in CollisionTypeColors)
                     {
                         if (type.HasFlag(t))
@@ -101,49 +121,41 @@ namespace Jump_Bruteforcer
                             b += c.B;
                         }
                     }
-
-                    // need to draw vines separately as they are handled separately
-                    if (CollisionMap.GetVineDistance(x, y, ObjectType.VineLeft, true) == VineDistance.INSIDE)
+                    if (collisionMap.GetVineDistance(x, y, ObjectType.VineLeft, true) == VineDistance.INSIDE)
                     {
                         colors++;
-                        r += 0;
                         g += 195;
-                        b += 0;
                     }
-
-                    if (CollisionMap.GetVineDistance(x, y, ObjectType.VineRight, true) == VineDistance.INSIDE)
+                    if (collisionMap.GetVineDistance(x, y, ObjectType.VineRight, true) == VineDistance.INSIDE)
                     {
                         colors++;
-                        r += 0;
                         g += 195;
-                        b += 0;
                     }
-
-                    // average over all colors or use white if no collision on this pixel
                     if (colors == 0)
-                    {
                         r = g = b = 255;
-                    }
                     else
                     {
                         r /= colors;
                         g /= colors;
                         b /= colors;
                     }
-
                     bitmap.SetPixel(x, y, System.Drawing.Color.FromArgb(255, r, g, b));
                 }
             }
-
-            // need to convert to a BitmapImage instead and idk so
-            // taken from https://stackoverflow.com/questions/26260654/wpf-converting-bitmap-to-imagesource
-            MemoryStream ms = new();
+            using var ms = new MemoryStream();
             bitmap.Save(ms, System.Drawing.Imaging.ImageFormat.Bmp);
-            BitmapImage image = new();
+            return ms.ToArray();
+        }
+
+        private BitmapImage GenerateCollisionImage()
+        {
+            var bytes = RenderCollisionBmp(CollisionMap);
+            var image = new BitmapImage();
             image.BeginInit();
-            ms.Seek(0, SeekOrigin.Begin);
-            image.StreamSource = ms;
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = new MemoryStream(bytes);
             image.EndInit();
+            image.Freeze();
             return image;
         }
 
@@ -155,9 +167,11 @@ namespace Jump_Bruteforcer
                          where toHitbox.ContainsKey(o.ObjectType)
                          let hitbox = toHitbox[o.ObjectType]
                          from coords in hitbox
-                         let x = o.X + coords.x
-                         let y = o.Y + coords.y
-                         where 0 <= x && x < WIDTH && 0 <= y && y < HEIGHT
+                         let rawX = o.X + coords.x
+                         let rawY = o.Y + coords.y
+                         let x = MapWrap.Horizontal ? MapWrap.WrapX(rawX) : rawX
+                         let y = MapWrap.Vertical ? MapWrap.WrapY(rawY) : rawY
+                         where (uint)x < WIDTH && (uint)y < HEIGHT
                          group new { x, y, o } by (x, y) into pixel
                          select pixel;
             var collision = new CollisionType[WIDTH, HEIGHT];
@@ -197,6 +211,8 @@ namespace Jump_Bruteforcer
 
             static void vineDistanceArrayHelper(VineDistance[,,] vineDistances, VineArrayIdx idx, int x, int y, VineDistance distance)
             {
+                if (MapWrap.Horizontal) x = MapWrap.WrapX(x);
+                if (MapWrap.Vertical) y = MapWrap.WrapY(y);
                 if ((uint)x < WIDTH && (uint)y < HEIGHT)
                     vineDistances[x, y, (int)idx] = (VineDistance)Math.Max((byte)distance, (byte)vineDistances[x, y, (int)idx]);
             }

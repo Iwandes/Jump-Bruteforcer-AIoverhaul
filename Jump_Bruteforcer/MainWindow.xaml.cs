@@ -25,6 +25,11 @@ namespace Jump_Bruteforcer
         private uint heatMapIndex = 1;
         private bool _updatingLanguage;
         private string? _currentMapPath;
+        private Map? _currentMap;
+        private Task _collisionReady = Task.CompletedTask;
+        private bool _paramsDirty;
+        private bool _wrapDirty;
+        private int _rebuildGeneration;
         private CancellationTokenSource? _searchCts;
         private bool _isSearching;
         private bool _hasHeatmap;
@@ -43,16 +48,17 @@ namespace Jump_Bruteforcer
             LoadLanguage();
             LoadPhysicsToUI();
             ChkWaterOffset.IsChecked = Player.UseWaterGravityOffset;
-            ChkAutoUpdateHeatmap.IsChecked = Settings.Default.AutoUpdateHeatmap;
-            ChkWrapH.IsChecked = Settings.Default.WrapHorizontal;
-            ChkWrapV.IsChecked = Settings.Default.WrapVertical;
-            MapWrap.Horizontal = Settings.Default.WrapHorizontal;
-            MapWrap.Vertical = Settings.Default.WrapVertical;
+            AppSettings.Load();
+            ChkAutoUpdateHeatmap.IsChecked = AppSettings.AutoUpdateHeatmap;
+            ChkWrapH.IsChecked = AppSettings.WrapHorizontal;
+            ChkWrapV.IsChecked = AppSettings.WrapVertical;
+            MapWrap.Horizontal = AppSettings.WrapHorizontal;
+            MapWrap.Vertical = AppSettings.WrapVertical;
         }
 
         private void LoadLanguage()
         {
-            string lang = Settings.Default.Language ?? "en";
+            string lang = AppSettings.Language ?? "en";
             if (lang != "en" && lang != "zh") lang = "en";
 
             _updatingLanguage = true;
@@ -136,6 +142,16 @@ namespace Jump_Bruteforcer
 
         private void PhysicsParam_LostFocus(object sender, RoutedEventArgs e)
         {
+            if (_isSearching)
+            {
+                _paramsDirty = true;
+                return;
+            }
+            ApplyPhysicsFromUi();
+        }
+
+        private void ApplyPhysicsFromUi()
+        {
             if (int.TryParse(TxtWalkSpeed.Text, out int walk) && walk > 0)
                 PhysicsParams.WalkSpeed = walk;
             if (double.TryParse(TxtFirstJump.Text, out double fj) && fj > 0)
@@ -153,6 +169,17 @@ namespace Jump_Bruteforcer
 
         private void BtnResetPhysics_Click(object sender, RoutedEventArgs e)
         {
+            if (_isSearching)
+            {
+                _paramsDirty = true;
+                TxtWalkSpeed.Text = PhysicsParams.DefaultWalkSpeed.ToString();
+                TxtFirstJump.Text = PhysicsParams.DefaultFirstJump.ToString();
+                TxtSecondJump.Text = PhysicsParams.DefaultSecondJump.ToString();
+                TxtGravity.Text = PhysicsParams.DefaultGravity.ToString();
+                TxtMaxFall.Text = PhysicsParams.DefaultMaxVSpeed.ToString();
+                TxtMaxJumps.Text = PhysicsParams.DefaultMaxJumps.ToString();
+                return;
+            }
             PhysicsParams.ResetDefaults();
             LoadPhysicsToUI();
         }
@@ -169,8 +196,8 @@ namespace Jump_Bruteforcer
             if (_updatingLanguage || ComboLanguage.SelectedItem is not ComboBoxItem item) return;
 
             string lang = (string)item.Tag;
-            Settings.Default.Language = lang;
-            Settings.Default.Save();
+            AppSettings.Language = lang;
+            AppSettings.Save();
             Localization.SetLanguage(lang);
             ApplyLanguage();
         }
@@ -214,6 +241,7 @@ namespace Jump_Bruteforcer
             try
             {
                 Map = Parser.Parse(Extension, Text);
+                _currentMap = Map;
 
                 ImageJMap.Source = null;
                 ImageJMap.Source = Map.Bmp;
@@ -283,6 +311,7 @@ namespace Jump_Bruteforcer
             s.TimeTaken = "00:00:00.00";
             s.Strat = "";
             s.PlayerPath = new();
+            SearchOutput.ClearSegments();
             PathCanvas.Children.Clear();
             s.Macro = "";
 
@@ -295,6 +324,8 @@ namespace Jump_Bruteforcer
             try
             {
                 var token = _searchCts.Token;
+                await WaitForLatestCollision(token);
+                s.FreezeInputs();
                 // Generate distance heatmap on UI thread before background search
                 s.FloodFill();
                 VisualizeSearch.HeuristicMap(s.GoalDistance);
@@ -311,7 +342,10 @@ namespace Jump_Bruteforcer
                 }, token);
 
                 s.ApplyResultsOnUiThread();
-                DrawPathSegments();
+                if (sr.Success)
+                    DrawPathSegments();
+                else
+                    ClearPath();
                 try
                 {
                     ApplyHeatmapSelection();
@@ -325,11 +359,13 @@ namespace Jump_Bruteforcer
             catch (OperationCanceledException)
             {
                 s.Strat = Localization.Get("SearchCancelled");
+                ClearPath();
             }
             finally
             {
                 _isSearching = false;
                 StopAutoHeatmap();
+                ApplyDeferredParams();
                 BtnStartSearch.Content = Localization.Get("StartSearch");
                 UpdateButtonStates();
                 _searchCts?.Dispose();
@@ -340,8 +376,8 @@ namespace Jump_Bruteforcer
         private void ChkAutoUpdateHeatmap_Changed(object sender, RoutedEventArgs e)
         {
             if (ChkAutoUpdateHeatmap.IsChecked == null) return;
-            Settings.Default.AutoUpdateHeatmap = ChkAutoUpdateHeatmap.IsChecked == true;
-            Settings.Default.Save();
+            AppSettings.AutoUpdateHeatmap = ChkAutoUpdateHeatmap.IsChecked == true;
+            AppSettings.Save();
             if (ChkAutoUpdateHeatmap.IsChecked == true && _isSearching)
                 StartAutoHeatmapIfEnabled();
             else
@@ -443,26 +479,108 @@ namespace Jump_Bruteforcer
 
         private void ChkWaterOffset_Changed(object sender, RoutedEventArgs e)
         {
+            if (_isSearching) { _paramsDirty = true; return; }
             Player.UseWaterGravityOffset = ChkWaterOffset.IsChecked == true;
         }
 
         private void ChkGoalOverSpike_Changed(object sender, RoutedEventArgs e)
         {
+            if (_isSearching) { _paramsDirty = true; return; }
             Player.GoalPriorityOverSpike = ChkGoalOverSpike.IsChecked == true;
         }
 
         private void ChkWrap_Changed(object sender, RoutedEventArgs e)
         {
+            if (_isSearching)
+            {
+                _wrapDirty = true;
+                AppSettings.WrapHorizontal = ChkWrapH.IsChecked == true;
+                AppSettings.WrapVertical = ChkWrapV.IsChecked == true;
+                AppSettings.Save();
+                return;
+            }
+            ApplyWrapFromUi();
+        }
+
+
+        private void ApplyDeferredParams()
+        {
+            if (_paramsDirty)
+            {
+                _paramsDirty = false;
+                ApplyPhysicsFromUi();
+                Player.UseWaterGravityOffset = ChkWaterOffset.IsChecked == true;
+                Player.GoalPriorityOverSpike = ChkGoalOverSpike.IsChecked == true;
+                Player.KillOnPlatformSnapIntoSpike = ChkSnapSpike.IsChecked == true;
+            }
+            if (_wrapDirty)
+            {
+                _wrapDirty = false;
+                ApplyWrapFromUi();
+            }
+        }
+
+        private void ApplyWrapFromUi()
+        {
             MapWrap.Horizontal = ChkWrapH.IsChecked == true;
             MapWrap.Vertical = ChkWrapV.IsChecked == true;
-            Settings.Default.WrapHorizontal = MapWrap.Horizontal;
-            Settings.Default.WrapVertical = MapWrap.Vertical;
-            Settings.Default.Save();
+            AppSettings.WrapHorizontal = MapWrap.Horizontal;
+            AppSettings.WrapVertical = MapWrap.Vertical;
+            AppSettings.Save();
+            if (_currentMap != null)
+                _collisionReady = RebuildCollisionAsync(_currentMap);
+        }
+
+        private async Task WaitForLatestCollision(CancellationToken token)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                var pending = _collisionReady;
+                await pending.WaitAsync(token);
+                if (ReferenceEquals(pending, _collisionReady))
+                    return;
+            }
+        }
+
+        private async Task RebuildCollisionAsync(Map map)
+        {
+            int generation = Interlocked.Increment(ref _rebuildGeneration);
+            Map.CollisionBuild build;
+            try
+            {
+                build = await Task.Run(map.BuildCollisionOffThread);
+            }
+            catch
+            {
+                return;
+            }
+            if (generation != Volatile.Read(ref _rebuildGeneration))
+                return;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (generation != Volatile.Read(ref _rebuildGeneration))
+                    return;
+                map.ApplyCollisionBuild(build);
+                if (!ReferenceEquals(_currentMap, map))
+                    return;
+                s.CollisionMap = map.CollisionMap;
+                ImageJMap.Source = null;
+                ImageJMap.Source = map.Bmp;
+            });
         }
 
         private void ChkSnapSpike_Changed(object sender, RoutedEventArgs e)
         {
+            if (_isSearching) { _paramsDirty = true; return; }
             Player.KillOnPlatformSnapIntoSpike = ChkSnapSpike.IsChecked == true;
+        }
+
+        private void ClearPath()
+        {
+            s.PlayerPath = new();
+            SearchOutput.ClearSegments();
+            PathCanvas.Children.Clear();
         }
 
         private void DrawPathSegments()

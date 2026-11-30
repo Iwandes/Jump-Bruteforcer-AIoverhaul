@@ -44,6 +44,25 @@ namespace Jump_Bruteforcer
             return Vertical ? Math.Min(d, Map.HEIGHT - d) : d;
         }
 
+        public static int PixelY(double y)
+        {
+            int r = (int)Math.Round(y);
+            if (Vertical)
+                return WrapY(r);
+            if (r < 0) return 0;
+            if (r >= Map.HEIGHT) return Map.HEIGHT - 1;
+            return r;
+        }
+
+        public static int PixelX(int x)
+        {
+            if (Horizontal)
+                return WrapX(x);
+            if (x < 0) return 0;
+            if (x >= Map.WIDTH) return Map.WIDTH - 1;
+            return x;
+        }
+
         public static bool InBounds(int x, int y) =>
             (Horizontal || (uint)x < Map.WIDTH) && (Vertical || (uint)y < Map.HEIGHT);
     }

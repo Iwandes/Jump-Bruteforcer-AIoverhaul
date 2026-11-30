@@ -27,7 +27,7 @@ namespace Jump_Bruteforcer
         public Bools Flags { get; init; }
         /// <summary>Remaining air jumps. 255 means infinite.</summary>
         public byte JumpsLeft { get; init; }
-        public int RoundedY { get { return (int)Math.Round(Y); } }
+        public int RoundedY { get { return MapWrap.PixelY(Y); } }
 
 
 

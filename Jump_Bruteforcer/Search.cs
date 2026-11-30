@@ -36,7 +36,7 @@ namespace Jump_Bruteforcer
 
         public int X => packedXAndFlags & XMask;
         public double Y => y;
-        public int RoundedY => (int)Math.Round(y);
+        public int RoundedY => MapWrap.PixelY(y);
         public Bools Flags => (Bools)(byte)(packedXAndFlags >> FlagsShift);
         public byte JumpsLeft => (byte)(packedXAndFlags >> JumpsShift);
         public int NodeIndex => nodeIndex;
@@ -50,6 +50,20 @@ namespace Jump_Bruteforcer
 
     public class Search : INotifyPropertyChanged
     {
+        private (int x, double y) frozenStart;
+        private (int x, int y) frozenGoal;
+        private double frozenVSpeed;
+        private bool frozenInverted;
+        private CollisionMap? frozenCollision;
+
+        public void FreezeInputs()
+        {
+            frozenStart = start;
+            frozenGoal = goal;
+            frozenVSpeed = startingVSpeed;
+            frozenInverted = startInvertedGravity;
+            frozenCollision = _collisionMap;
+        }
         private (int x, double y) start;
         private (int x, int y) goal;
         private string _strat = "";
@@ -84,6 +98,7 @@ namespace Jump_Bruteforcer
         public string Strat { get { return _strat; } set { _strat = value; OnPropertyChanged(); } }
         public String NodesVisited { get { return nodesVisited; } set { nodesVisited = value; OnPropertyChanged(); } }
         public CollisionMap CollisionMap { get { return _collisionMap; } set { _collisionMap = value; } }
+        private CollisionMap ActiveCollision => frozenCollision ?? _collisionMap;
         public double StartingVSpeed { get { return startingVSpeed; } set { startingVSpeed = value; OnPropertyChanged(); } }
         public bool StartInvertedGravity { get { return startInvertedGravity; } set { startInvertedGravity = value; OnPropertyChanged(nameof(DisplayStartY)); } }
         /// <summary>
@@ -121,100 +136,132 @@ namespace Jump_Bruteforcer
         }
 
 
-        //inadmissable heuristic because of y position rounding
+        // Slightly optimistic because Y is rounded to a pixel.
         public uint Distance(PlayerNode n)
         {
-            return goalDistanceCells[PixelIndex(n.State.X, (int)Math.Round(n.State.Y))];
+            bool inverted = (n.State.Flags & Bools.InvertedGravity) != 0;
+            return HeuristicAt(n.State.X, MapWrap.PixelY(n.State.Y), inverted);
         }
 
         public readonly uint[,] GoalDistance = new uint[Map.WIDTH, Map.HEIGHT];
         private readonly uint[] goalDistanceCells = new uint[Map.WIDTH * Map.HEIGHT + 1];
+        private readonly uint[] goalDistanceInvertedCells = new uint[Map.WIDTH * Map.HEIGHT + 1];
+
+        private uint HeuristicAt(int x, int y, bool inverted)
+        {
+            if ((uint)x >= (uint)Map.WIDTH || (uint)y >= (uint)Map.HEIGHT)
+                return uint.MaxValue;
+            var cells = inverted ? goalDistanceInvertedCells : goalDistanceCells;
+            return cells[PixelIndex(x, y)];
+        }
 
         public void FloodFill()
         {
             HashSet<(int, int)> CurrentGoalPixels;
-            if (goal.x + 1 == Map.WIDTH)
+            if (frozenGoal.x + 1 == Map.WIDTH)
             {
-                CurrentGoalPixels = new() { { goal }, { (goal.x - 2, goal.y) }, { (goal.x - 1, goal.y) } };
+                CurrentGoalPixels = new() { { frozenGoal }, { (frozenGoal.x - 2, frozenGoal.y) }, { (frozenGoal.x - 1, frozenGoal.y) } };
             }
-            else if (goal.x - 1 < 0)
+            else if (frozenGoal.x - 1 < 0)
             {
-                CurrentGoalPixels = new() { { goal }, { (goal.x + 2, goal.y) }, { (goal.x + 1, goal.y) } };
+                CurrentGoalPixels = new() { { frozenGoal }, { (frozenGoal.x + 2, frozenGoal.y) }, { (frozenGoal.x + 1, frozenGoal.y) } };
             }
             else
             {
-                CurrentGoalPixels = new() { { goal }, { (goal.x + 1, goal.y) }, { (goal.x - 1, goal.y) } };
+                CurrentGoalPixels = new() { { frozenGoal }, { (frozenGoal.x + 1, frozenGoal.y) }, { (frozenGoal.x - 1, frozenGoal.y) } };
             }
 
-            for (int X = 0; X < Map.WIDTH; X++)
-            {
-                for (int Y = 0; Y < Map.HEIGHT; Y++)
-                {
-                    GoalDistance[X, Y] = uint.MaxValue;
-                    goalDistanceCells[PixelIndex(X, Y)] = uint.MaxValue;
-                }
-            }
-
-            HashSet<(int X, int Y)> NewPositions = new(), Temp;
-
-            foreach ((int X, int Y) GoalPos in CollisionMap.goalPixels.Union(CurrentGoalPixels))
+            var seeds = new List<(int X, int Y)>();
+            foreach ((int X, int Y) GoalPos in ActiveCollision.goalPixels.Union(CurrentGoalPixels))
             {
                 // Only seed positions the player can actually occupy.
-                // When a goal pixel's edge exactly coincides with a Solid (black) or Killer (red)
-                // edge, the dilated collision map marks it as colliding. Seeding such pixels
-                // would incorrectly mark nearby free space as close to the goal, causing the
-                // search to waste time trying to reach unreachable endpoints.
                 if ((uint)GoalPos.X >= (uint)Map.WIDTH || (uint)GoalPos.Y >= (uint)Map.HEIGHT)
                     continue;
-                CollisionType col = CollisionMap.Collision[GoalPos.X, GoalPos.Y];
+                CollisionType col = ActiveCollision.Collision[GoalPos.X, GoalPos.Y];
                 if ((col & (CollisionType.Killer | CollisionType.Solid)) != CollisionType.None)
                     continue;
-
-                GoalDistance[GoalPos.X, GoalPos.Y] = 0;
-                goalDistanceCells[PixelIndex(GoalPos.X, GoalPos.Y)] = 0;
-                NewPositions.Add(GoalPos);
+                seeds.Add(GoalPos);
             }
 
-            int MaxHSpeed = PhysicsParams.WalkSpeed,
-                MaxVSpeedDown = (int)Math.Ceiling(PhysicsParams.MaxVSpeed + PhysicsParams.Gravity),
-                MaxVSpeedUp = (int)Math.Ceiling(Math.Abs(PhysicsParams.FirstJump) + PhysicsParams.Gravity);
-            uint Distance = 1;
+            // Per-frame displacement upper bounds. A larger step makes the heuristic
+            // smaller, which keeps it admissible. A step smaller than a real move can
+            // miss the optimum.
+            bool hasVine = ActiveCollision.HasVine();
+            int maxH = Math.Max(1, PhysicsParams.WalkSpeed);
+            if (hasVine)
+                maxH = Math.Max(maxH, 15); // hardcoded vine launch
 
-            while (NewPositions.Count > 0)
+            // MaxJumps 0: no jump. 1: ground jump only. >=2 or negative: both jumps.
+            int jumpBound = 0;
+            if (PhysicsParams.MaxJumps != 0)
             {
-                Temp = new HashSet<(int X, int Y)>(NewPositions);
-                NewPositions.Clear();
+                jumpBound = (int)Math.Ceiling(Math.Abs(PhysicsParams.FirstJump));
+                if (PhysicsParams.MaxJumps < 0 || PhysicsParams.MaxJumps >= 2)
+                    jumpBound = Math.Max(jumpBound, (int)Math.Ceiling(Math.Abs(PhysicsParams.SecondJump)));
+            }
+            int fallBound = Math.Max(1, (int)Math.Ceiling(PhysicsParams.MaxVSpeed + PhysicsParams.Gravity));
+            int vineAgainst = hasVine ? 9 : 0;
+            int startAgainst = (int)Math.Ceiling(Math.Abs(frozenVSpeed));
+            int against = Math.Max(jumpBound, Math.Max(vineAgainst, startAgainst));
+            int with = fallBound;
 
-                // floodfill
-                foreach ((int X, int Y) Pos in Temp)
-                {
-                    int MinX = MapWrap.Horizontal ? Pos.X - MaxHSpeed : Math.Max(Pos.X - MaxHSpeed, 0),
-                        MaxX = MapWrap.Horizontal ? Pos.X + MaxHSpeed : Math.Min(Pos.X + MaxHSpeed, Map.WIDTH - 1),
-                        MinY = MapWrap.Vertical ? Pos.Y - MaxVSpeedDown : Math.Max(Pos.Y - MaxVSpeedDown, 0),
-                        MaxY = MapWrap.Vertical ? Pos.Y + MaxVSpeedUp : Math.Min(Pos.Y + MaxVSpeedUp, Map.HEIGHT - 1);
+            // Normal: against gravity is up (-Y), with gravity is down (+Y).
+            // Inverted swaps them, so a large jump and a small fall stay distinct.
+            FillDistance(goalDistanceCells, seeds, maxH, against, with);
+            FillDistance(goalDistanceInvertedCells, seeds, maxH, with, against);
 
-                    for (int X = MinX; X <= MaxX; X++)
-                    {
-                        int wx = MapWrap.WrapX(X);
-                        if (!MapWrap.InBounds(wx, 0) && !MapWrap.Vertical) continue;
-                        for (int Y = MinY; Y <= MaxY; Y++)
-                        {
-                            int wy = MapWrap.WrapY(Y);
-                            if (!MapWrap.InBounds(wx, wy)) continue;
-                            if (GoalDistance[wx, wy] == uint.MaxValue && !(CollisionMap.Collision[wx, wy].HasFlag(CollisionType.Killer) || CollisionMap.Collision[wx, wy].HasFlag(CollisionType.Solid)))
-                            {
-                                GoalDistance[wx, wy] = Distance;
-                                goalDistanceCells[PixelIndex(wx, wy)] = Distance;
-                                NewPositions.Add((wx, wy));
-                            }
-                        }
-                    }
-                }
-
-                Distance++;
+            var shown = frozenInverted ? goalDistanceInvertedCells : goalDistanceCells;
+            for (int y = 0; y < Map.HEIGHT; y++)
+            {
+                for (int x = 0; x < Map.WIDTH; x++)
+                    GoalDistance[x, y] = shown[PixelIndex(x, y)];
             }
         }
 
+        private void FillDistance(uint[] cells, List<(int X, int Y)> seeds, int maxH, int upBound, int downBound)
+        {
+            for (int i = 0; i < cells.Length; i++)
+                cells[i] = uint.MaxValue;
+
+            var frontier = new HashSet<(int X, int Y)>();
+            foreach (var s in seeds)
+            {
+                cells[PixelIndex(s.X, s.Y)] = 0;
+                frontier.Add(s);
+            }
+
+            uint distance = 1;
+            while (frontier.Count > 0)
+            {
+                var current = frontier;
+                frontier = new HashSet<(int X, int Y)>();
+                foreach (var pos in current)
+                {
+                    int minX = MapWrap.Horizontal ? pos.X - maxH : Math.Max(pos.X - maxH, 0);
+                    int maxX = MapWrap.Horizontal ? pos.X + maxH : Math.Min(pos.X + maxH, Map.WIDTH - 1);
+                    int minY = MapWrap.Vertical ? pos.Y - upBound : Math.Max(pos.Y - upBound, 0);
+                    int maxY = MapWrap.Vertical ? pos.Y + downBound : Math.Min(pos.Y + downBound, Map.HEIGHT - 1);
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        int wx = MapWrap.WrapX(x);
+                        if (!MapWrap.InBounds(wx, 0) && !MapWrap.Vertical) continue;
+                        for (int y = minY; y <= maxY; y++)
+                        {
+                            int wy = MapWrap.WrapY(y);
+                            if (!MapWrap.InBounds(wx, wy)) continue;
+                            int idx = PixelIndex(wx, wy);
+                            if (cells[idx] != uint.MaxValue) continue;
+                            CollisionType col = ActiveCollision.Collision[wx, wy];
+                            if ((col & (CollisionType.Killer | CollisionType.Solid)) != CollisionType.None)
+                                continue;
+                            cells[idx] = distance;
+                            frontier.Add((wx, wy));
+                        }
+                    }
+                }
+                distance++;
+            }
+        }
 
         public SearchResult RunAStar(CancellationToken cancellationToken = default, Action<int, TimeSpan>? progress = null)
         {
@@ -233,11 +280,11 @@ namespace Jump_Bruteforcer
             FloodFillElapsed = Stopwatch.GetElapsedTime(startTime);
             var searchStartTime = Stopwatch.GetTimestamp();
 
-            Player.ActiveGoal = goal;
+            Player.ActiveGoal = frozenGoal;
             Bools rootFlags = Bools.CanDJump | Bools.FacingRight;
-            if (startInvertedGravity)
+            if (frozenInverted)
                 rootFlags |= Bools.InvertedGravity;
-            PlayerNode root = new PlayerNode(start.x, start.y, startingVSpeed, rootFlags);
+            PlayerNode root = new PlayerNode(frozenStart.x, frozenStart.y, frozenVSpeed, rootFlags);
 
             root.PathCost = 0;
             int nodesVisited;
@@ -256,7 +303,8 @@ namespace Jump_Bruteforcer
                 _liveOpenSet = openSet;
             }
 
-            start = (MapWrap.WrapX(start.x), MapWrap.WrapY(start.y));
+            frozenStart = (MapWrap.WrapX(frozenStart.x), MapWrap.WrapY(frozenStart.y));
+            start = frozenStart;
             if (!MapWrap.InBounds(start.x, (int)start.y))
             {
                 goto SEARCH_FAILURE;
@@ -277,10 +325,10 @@ namespace Jump_Bruteforcer
                         goto SEARCH_FAILURE;
 
                     State vState = v.State;
-                    if (v.IsGoal(goal) || CollisionMap.onWarp(v.X, v.Y))
+                    if (v.IsGoal(frozenGoal) || ActiveCollision.onWarp(v.X, v.Y))
                     {
                         SearchElapsed = Stopwatch.GetElapsedTime(searchStartTime);
-                        (List<Input> inputs, PointCollection points) = SearchOutput.GetPath(root, v.NodeIndex, pathLinks, CollisionMap);
+                        (List<Input> inputs, PointCollection points) = SearchOutput.GetPath(root, v.NodeIndex, pathLinks, ActiveCollision);
                         TimeTaken = Stopwatch.GetElapsedTime(startTime).ToString(@"dd\:hh\:mm\:ss\.ff");
                         Macro = SearchOutput.GetMacro(inputs);
                         // Defer UI-bound property updates and visualization to the caller (UI thread)
@@ -288,7 +336,7 @@ namespace Jump_Bruteforcer
                         var resultPath = points;
                         var optimalGoal = points.Last();
                         var resultGoalX = (int)Math.Round(optimalGoal.X);
-                        var resultGoalY = (int)Math.Round(optimalGoal.Y);
+                        var resultGoalY = MapWrap.PixelY(optimalGoal.Y);
                         nodesVisited = visitedStateKeys.Count;
                         CaptureVisitedStorage(visitedStateKeys);
                         CapturePathStorage(pathLinks);
@@ -317,8 +365,8 @@ namespace Jump_Bruteforcer
                     }
 
                     int currentPixelIndex = PixelIndex(v.X, v.RoundedY);
-                    uint currentPathCost = SearchNode.DecodePathCost(vPriority, goalDistanceCells[currentPixelIndex]);
-                    int neighborCount = PlayerNode.GetNeighborCandidates(vState, CollisionMap, neighborCandidates);
+                    uint currentPathCost = SearchNode.DecodePathCost(vPriority, HeuristicAt(v.X, v.RoundedY, (v.Flags & Bools.InvertedGravity) != 0));
+                    int neighborCount = PlayerNode.GetNeighborCandidates(vState, ActiveCollision, neighborCandidates);
                     for (int i = 0; i < neighborCount; i++)
                     {
                         NeighborCandidate candidate = neighborCandidates[i];
@@ -336,7 +384,7 @@ namespace Jump_Bruteforcer
                         closedStates[pixelIndex] += 1;
                         if ((candidate.State.Flags & Bools.InvertedGravity) != 0)
                             invertedClosedStates[pixelIndex] += 1;
-                        uint distance = goalDistanceCells[pixelIndex];
+                        uint distance = HeuristicAt(candidate.State.X, roundedY, (candidate.State.Flags & Bools.InvertedGravity) != 0);
                         int nodeIndex = pathLinks.Add(v.NodeIndex, candidate.Input);
                         SearchNode w = new(candidate.State, nodeIndex);
                         openSet.Enqueue(w, Priority(newCost + distance, --timestamp));
