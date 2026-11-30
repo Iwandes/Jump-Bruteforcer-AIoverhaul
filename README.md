@@ -1,7 +1,7 @@
-# Jump-Bruteforcer-AIsnapshot
+# Jump-Bruteforcer-AIoverhaul
 
 > [!WARNING]
-> This is an AI-generated snapshot version and may be unstable. If you find any bugs please create an issue.
+> This is an AI-generated version and may be unstable despite many testing and bugfixes. If you find any bugs please create an issue.
 
 An AI-improved fork of [namelessiw/Jump-Bruteforcer](https://github.com/namelessiw/Jump-Bruteforcer).
 
@@ -41,12 +41,11 @@ The bruteforcer supports solids, playerkillers, water (1, 2, and 3), platforms, 
 
 ## How it works
 
-An A* search over the state transition graph, from the start node to the goal, using distance to the goal as the heuristic. Vertical movement is weighted less than horizontal movement, because jumping and falling are faster than walking. With wrap enabled, distance, collision, and path drawing use the periodic bounds.
+An A* search over the state transition graph, from the start node to the goal. The heuristic is a flood fill of lower-bound frame distance to the goal. Each step uses an upper bound on one frame of movement, so the estimate never exceeds the real frame count and A* stays optimal.
+
+Horizontal step size is the configured walk speed. If the map has vines, it is widened to the hardcoded vine launch of 15. Vertical movement is not a fixed weight: against gravity the bound is the allowed jump (none if max jumps is 0, first jump only if it is 1, the larger of first and second otherwise), plus the vine launch of 9 when vines are present. With gravity the bound is max fall speed plus gravity. Normal and inverted gravity each have their own map, so a large jump and a small fall stay distinct. With wrap enabled, distance, collision, and path drawing use the periodic bounds.
 
 ## Language
 
 The UI is English or 简体中文. Macro text and the terms `f`, `p`, `L`, `R`, Jump, Release, and Neutral stay in English.
 
-## How it works
-An A* search is performed over the state transition graph, starting from the start node and ending at the goal node, using the distance from the goal as a heuristic.
-This distance weights vertical movement less than horizontal movement because jumping/falling is faster than walking.
